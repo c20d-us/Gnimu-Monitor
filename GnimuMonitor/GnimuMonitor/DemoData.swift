@@ -31,6 +31,13 @@ import SwiftUI
 ///                           -fakeLat and -fakeLon) to choose the spot.
 ///   -demoSize 744x1133  also pin the screen to that size, in points, to see
 ///                       how a layout looks without resizing a window
+///   -replay /path/to/capture.jsonl   play a capture back as if a device were
+///                       connected (-replaySpeed 4 for faster, -replayLoop to
+///                       repeat); see ReplayCapture
+///   -demoDevice can      with -demoMonitor, show a Gnimu-CAN with the car running
+///                       (can-waiting for one waiting for the car)
+///   -startPanel vehicle  open on that panel (map, data, fixRate, gForce, level,
+///                       capture, device or vehicle) instead of the map
 enum DemoLaunch {
     static var isDemo: Bool { CommandLine.arguments.contains("-demoMonitor") }
 
@@ -64,11 +71,15 @@ enum DemoLaunch {
                 value(after: "-fakeLon") ?? defaultLongitude)
     }
 
-    /// The packet with its latitude and longitude swapped for the made-up
+    /// The state with its latitude and longitude swapped for the made-up
     /// position, when one is requested. Everything else stays live.
-    static func relocated(_ p: GnimuPacket) -> GnimuPacket {
-        guard let fake = fakeLocation else { return p }
-        return p.moved(toLatitude: fake.latitude, longitude: fake.longitude)
+    static func relocated(_ state: TelemetryState) -> TelemetryState {
+        guard let fake = fakeLocation, var gnss = state.gnss else { return state }
+        gnss.latitude = fake.latitude
+        gnss.longitude = fake.longitude
+        var moved = state
+        moved.gnss = gnss
+        return moved
     }
 
     /// The size requested with `-demoSize WxH`, if any.
@@ -79,14 +90,58 @@ enum DemoLaunch {
         return parts.count == 2 ? CGSize(width: parts[0], height: parts[1]) : nil
     }
 
+    /// Which sample device `-demoMonitor` shows, from `-demoDevice <name>`.
+    static var demoDevice: String? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "-demoDevice"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    /// The panel to open on, from `-startPanel <name>`.
+    static var startPanel: MonitorPanel? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "-startPanel"), i + 1 < args.count else { return nil }
+        return MonitorPanel(rawValue: args[i + 1])
+    }
+
+    /// The capture to replay, from `-replay <path>`.
+    static var replayURL: URL? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "-replay"), i + 1 < args.count else { return nil }
+        return URL(fileURLWithPath: (args[i + 1] as NSString).expandingTildeInPath)
+    }
+
+    static var replaySpeed: Double {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "-replaySpeed"), i + 1 < args.count,
+              let speed = Double(args[i + 1]), speed > 0 else { return 1 }
+        return speed
+    }
+
+    static var replayLoops: Bool { CommandLine.arguments.contains("-replayLoop") }
+
     static func makeBLE() -> BLEManager {
+        if let url = replayURL {
+            let ble = BLEManager()
+            do {
+                ble.startReplay(try ReplayCapture.load(url: url), speed: replaySpeed, loop: replayLoops)
+            } catch {
+                print("Replay: \(error.localizedDescription)")
+            }
+            return ble
+        }
         if CommandLine.arguments.contains("-demoNotice") {
             // The picker as it looks just after a restart command.
             let ble = BLEManager()
             ble.deviceNotice = DeviceNotice(command: .restart, deviceName: "Gnimu-RB 1120954722")
             return ble
         }
-        return isDemo ? .demo() : BLEManager()
+        guard isDemo else { return BLEManager() }
+        switch demoDevice {
+        case "can": return .demoCAN()
+        case "can-waiting": return .demoCAN(waiting: true)
+        default: return .demo()
+        }
     }
 }
 
@@ -96,7 +151,7 @@ extension BLEManager {
     static func demo() -> BLEManager {
         let ble = BLEManager()
         ble.selectedDeviceName = "Gnimu-RB 1120954722"
-        ble.latestPacket = .demo
+        ble.telemetry = .demo
         ble.supportsDeviceControl = true
         ble.deviceConfig = DeviceConfig(text: """
             BUILD,version=2.0.0,revision=48c22c7e04c5,dirty=0,utc=2026-10-14T21:04:57Z,target=nrf52840
@@ -113,23 +168,82 @@ extension BLEManager {
     }
 }
 
-extension GnimuPacket {
-    /// A copy at another latitude and longitude, all other fields unchanged.
-    func moved(toLatitude lat: Double, longitude lon: Double) -> GnimuPacket {
-        GnimuPacket(
-            iTOW: iTOW, year: year, month: month, day: day, hour: hour, minute: minute,
-            second: second, validityFlags: validityFlags, timeAccuracy: timeAccuracy,
-            nanoseconds: nanoseconds, fixType: fixType, fixStatusFlags: fixStatusFlags,
-            dateTimeFlags: dateTimeFlags, numSV: numSV, longitude: lon, latitude: lat,
-            heightEllipsoid: heightEllipsoid, heightMSL: heightMSL, hAcc: hAcc, vAcc: vAcc,
-            groundSpeed: groundSpeed, headingOfMotion: headingOfMotion,
-            speedAccuracy: speedAccuracy, headingAccuracy: headingAccuracy, pDOP: pDOP,
-            latLonFlags: latLonFlags, battery: battery, accelX: accelX, accelY: accelY,
-            accelZ: accelZ, gyroX: gyroX, gyroY: gyroY, gyroZ: gyroZ)
-    }
+extension TelemetryState {
+    /// The sample packet as live state.
+    static let demo: TelemetryState = {
+        var state = TelemetryState()
+        state.apply(RaceBoxPacket.demo.telemetryUpdate, at: Date())
+        return state
+    }()
+}
 
+extension BLEManager {
+    /// A manager that looks connected to a Gnimu-CAN, for previews and the demo
+    /// launch mode: the car running, or (`waiting`) the device up with no car
+    /// answering.
+    static func demoCAN(waiting: Bool = false) -> BLEManager {
+        let ble = BLEManager()
+        ble.presentAs(.gnimu)
+        ble.selectedDeviceName = "Gnimu-CAN 1958745094"
+        ble.telemetry = waiting ? .demoCANWaiting : .demoCAN
+        ble.deviceIdentity = DeviceIdentity(manufacturer: "Gnimu Labs", model: "Gnimu-CAN", serial: "1958745094",
+                                            firmware: "0.1.0", hardware: "XIAO ESP32C6, 12V carrier v1.0")
+        ble.gnimuSchema = GnimuSchema.parse(Data(
+            #"{"v":1,"d":"Gnimu-CAN","r":20,"fill":{"vehicle":3,"power":1}}"#.utf8))
+        ble.gnimuDeviceInfo = GnimuDeviceInfo.parse(Data(
+            #"{"v":1,"build":{"rev":"9c1e4a7","utc":"2026-11-10T18:22:05Z","target":"esp32c6"},"cfg":{"can_bitrate":500000,"obd_polling":true,"frame_rate_hz":20}}"#.utf8))
+        ble.streamHealth = StreamHealthReading(
+            hz: 20, nominalHz: 20, arrivalJitterMs: 18.4, status: .onRate,
+            sessionFrames: 2_412, sessionLost: 0)
+        ble.channelRates = ["engine_speed": 14.2, "throttle_position": 9.6, "coolant_temp": 0, "vehicle_speed": 6.1]
+        ble.isConnected = true
+        return ble
+    }
+}
+
+extension TelemetryState {
+    /// A Gnimu-CAN with the car running, mid-run.
+    static let demoCAN: TelemetryState = {
+        var v = VehicleBlock()
+        v.engineSpeedRpm = 3250
+        v.throttlePercent = 42.7
+        v.acceleratorPedalPercent = 44.0
+        v.speedKmh = 88.3
+        v.gear = 3
+        v.coolantTempC = 88.5
+        v.oilTempC = 104.2
+        v.intakeAirTempC = 38.0
+        v.ambientTempC = 21.0
+        v.boostKpa = 55.3
+        v.oilPressureKpa = 310
+        v.fuelLevelPercent = 62
+        v.brakePressed = false
+        v.clutchPressed = false
+        v.steeringAngleDeg = 12.3
+        v.lateralG = 0.83
+        v.longitudinalG = 0.02
+        var state = TelemetryState()
+        state.apply(TelemetryUpdate(
+            header: DeviceHeader(deviceTimeMs: 734_120, sequence: 201, stateRaw: 2, capabilities: 12),
+            vehicle: v,
+            power: PowerBlock(supplyVolts: 13.82)), at: Date())
+        return state
+    }()
+
+    /// A Gnimu-CAN that is up but has no car answering: nothing valid but the supply.
+    static let demoCANWaiting: TelemetryState = {
+        var state = TelemetryState()
+        state.apply(TelemetryUpdate(
+            header: DeviceHeader(deviceTimeMs: 1_500, sequence: 0, stateRaw: 3, capabilities: 12),
+            vehicle: VehicleBlock(),
+            power: PowerBlock(supplyVolts: 12.48)), at: Date())
+        return state
+    }()
+}
+
+extension RaceBoxPacket {
     /// A stationary 3D fix with sixteen satellites.
-    static let demo = GnimuPacket(
+    static let demo = RaceBoxPacket(
         iTOW: 1_000_000, year: 2026, month: 10, day: 16, hour: 9, minute: 30, second: 0,
         validityFlags: 0x03, timeAccuracy: 25, nanoseconds: 0,
         fixType: 3, fixStatusFlags: 0x01, dateTimeFlags: 0, numSV: 16,
@@ -155,5 +269,17 @@ extension GnimuPacket {
 
 #Preview("iPhone", traits: .fixedLayout(width: 393, height: 852)) {
     MonitorView(ble: .demo())
+}
+
+#Preview("CAN iPad landscape", traits: .fixedLayout(width: 1180, height: 820)) {
+    MonitorView(ble: .demoCAN())
+}
+
+#Preview("CAN iPhone", traits: .fixedLayout(width: 393, height: 852)) {
+    MonitorView(ble: .demoCAN())
+}
+
+#Preview("CAN iPhone, waiting for the car", traits: .fixedLayout(width: 393, height: 852)) {
+    MonitorView(ble: .demoCAN(waiting: true))
 }
 #endif

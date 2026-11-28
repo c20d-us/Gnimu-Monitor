@@ -24,6 +24,10 @@ enum ReportWindow {
 
 @main
 struct GnimuMonitorApp: App {
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    #endif
+
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -46,6 +50,17 @@ struct GnimuMonitorApp: App {
         // contentMinSize, not contentSize: the window can be dragged to any
         // size at or above the content's minimum.
         .windowResizability(.contentMinSize)
+
+        Window("Diagnostics", id: ConsoleWindow.id) {
+            ConsoleWindowContent()
+                .frame(minWidth: 620, minHeight: 360)
+        }
+        .defaultSize(width: 900, height: 700)
+        .defaultPosition(.center)
+        .windowResizability(.contentMinSize)
+        // Only ever opened from the Device panel.
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         #endif
     }
 }

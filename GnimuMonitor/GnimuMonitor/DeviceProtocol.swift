@@ -18,63 +18,147 @@ import CoreBluetooth
 import Foundation
 
 /// A BLE telemetry protocol the Monitor can read: where its data arrives and
-/// how the notification bytes become packets. Everything protocol-specific
+/// how the notification bytes become telemetry. Everything protocol-specific
 /// about a live connection lives behind this, so BLEManager only moves bytes.
 nonisolated enum DeviceProtocol: String, CaseIterable {
     /// The RaceBox data protocol: 88-byte UBX-framed packets over the Nordic
     /// UART service. The raw value is what captures record as their protocol.
     case raceBox = "racebox"
+    /// The Gnimu protocol: one fixed 140-byte frame for every Gnimu device,
+    /// on its own service. See the Gnimu-protocol repository.
+    case gnimu = "gnimu"
 
     var serviceUUID: CBUUID {
         switch self {
         case .raceBox: return CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
+        case .gnimu: return CBUUID(string: "9074BEB4-2F1A-4B5F-9818-FE2D2277EF05")
         }
     }
 
-    /// The characteristic the device notifies its data on.
-    var notifyCharacteristicUUID: CBUUID {
+    /// The characteristics the device notifies its data on. Every notification
+    /// from one of them goes to the protocol's session.
+    var notifyCharacteristicUUIDs: [CBUUID] {
         switch self {
-        case .raceBox: return CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
+        case .raceBox: return [CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")]
+        case .gnimu: return [Self.gnimuFrameCharacteristicUUID]
         }
     }
+
+    /// The Gnimu frame characteristic (v1).
+    static let gnimuFrameCharacteristicUUID = CBUUID(string: "0752D3C3-CEAF-462F-A944-BCC06C57284B")
+    /// Readable once after connecting: what the device fills, and how it is set up.
+    static let gnimuSchemaCharacteristicUUID = CBUUID(string: "1C9B3945-10EB-4FD0-A5A4-B9D80842380D")
+    static let gnimuDeviceInfoCharacteristicUUID = CBUUID(string: "6D0ADFEF-8218-488A-A5F9-1BA05F422C22")
+    /// Optional: text commands that report, with replies notified back.
+    static let gnimuConsoleCharacteristicUUID = CBUUID(string: "10C6CA42-2889-4C3E-AA00-25211918EC8F")
 
     /// The protocol's name as the device picker shows it.
     var displayName: String {
         switch self {
         case .raceBox: return "RaceBox"
+        case .gnimu: return "Gnimu"
         }
     }
 
-    /// Advertised-name prefixes of devices known to speak this protocol.
-    private var namePrefixes: [String] {
+    /// One stream of frames a protocol sends, as a capture file names it.
+    struct CaptureStream: Equatable {
+        /// What the capture calls the stream: short, stable, readable in the file.
+        let name: String
+        let characteristic: CBUUID
+        /// Size of one recorded frame.
+        let frameBytes: Int
+    }
+
+    /// The streams a capture of this protocol holds. Both protocols send one
+    /// stream of frames today; a protocol that splits its data across several
+    /// characteristics lists one per characteristic it records.
+    var captureStreams: [CaptureStream] {
         switch self {
-        case .raceBox: return ["Gnimu", "RaceBox"]
+        case .raceBox:
+            return [CaptureStream(name: "frame", characteristic: notifyCharacteristicUUIDs[0],
+                                  frameBytes: frameBytes)]
+        case .gnimu:
+            return [CaptureStream(name: "frame", characteristic: Self.gnimuFrameCharacteristicUUID,
+                                  frameBytes: frameBytes)]
         }
     }
 
-    /// Which protocol a scanned device speaks, or nil if it isn't one the
-    /// Monitor reads. An advertised service is the reliable signal: it holds
-    /// whatever the device is named. The name only catches a device whose
-    /// advertisement didn't carry the service. Several protocols may share a
-    /// service, so this is where a future one tells itself apart.
-    static func identify(name: String?, advertisedServices: [CBUUID]) -> DeviceProtocol? {
-        allCases.first { proto in
-            advertisedServices.contains(proto.serviceUUID)
-                || (name.map { n in proto.namePrefixes.contains { n.hasPrefix($0) } } ?? false)
-        }
+    /// The capture stream a notification on `characteristic` belongs to.
+    func captureStreamName(for characteristic: CBUUID) -> String? {
+        captureStreams.first { $0.characteristic == characteristic }?.name
     }
 
     /// Size of one frame as captures store it.
     var frameBytes: Int {
         switch self {
         case .raceBox: return RaceBoxFrameDecoder.frameBytes
+        case .gnimu: return GnimuFrameV1.frameBytes
         }
     }
 
-    func makeDecoder() -> any FrameDecoder {
+    func makeSession() -> any ProtocolSession {
         switch self {
         case .raceBox: return RaceBoxFrameDecoder()
+        case .gnimu: return GnimuFrameSession()
         }
+    }
+
+    // MARK: Identification
+
+    /// Which protocol a scanned device appears to speak, and how sure that is.
+    struct Identification: Equatable {
+        let deviceProtocol: DeviceProtocol
+        /// True when an advertised service says so. False when it's a guess from
+        /// the name, which can be overridden: that is only ever a first label,
+        /// replaced when a later advertisement carries a service, and settled
+        /// for good by the services the device exposes once connected.
+        let isConfirmed: Bool
+    }
+
+    /// Advertised-name prefixes that suggest a protocol, most specific first.
+    /// `Gnimu-RB` is a Gnimu in RaceBox mode, `Gnimu-CAN` is Gnimu-CAN, and a
+    /// bare `Gnimu` followed by its ID is a Gnimu in its own protocol.
+    private static let namePrefixes: [(prefix: String, deviceProtocol: DeviceProtocol)] = [
+        ("RaceBox", .raceBox),
+        ("Gnimu-RB", .raceBox),
+        ("Gnimu-CAN", .gnimu),
+        ("Gnimu", .gnimu),
+    ]
+
+    /// Identifies a scanned device, or returns nil if it isn't one the Monitor
+    /// reads. The advertised service is the reliable signal, so it is tried
+    /// first, for every protocol, before the name is looked at.
+    static func identify(name: String?, advertisedServices: [CBUUID]) -> Identification? {
+        for proto in allCases where advertisedServices.contains(proto.serviceUUID) {
+            return Identification(deviceProtocol: proto, isConfirmed: true)
+        }
+        guard let name else { return nil }
+        for (prefix, proto) in namePrefixes where name.hasPrefix(prefix) {
+            return Identification(deviceProtocol: proto, isConfirmed: false)
+        }
+        return nil
+    }
+
+    /// The protocol of a connected device, from the services it exposes. This is
+    /// final, over anything the scan or the name suggested.
+    static func resolve(discoveredServices: [CBUUID]) -> DeviceProtocol? {
+        allCases.first { discoveredServices.contains($0.serviceUUID) }
+    }
+
+    /// Every protocol's service, so a connection can look for all of them and
+    /// find the right one even if the scan guessed wrong.
+    static var allServiceUUIDs: [CBUUID] { allCases.map(\.serviceUUID) }
+}
+
+extension DeviceProtocol.Identification {
+    /// The label after another advertisement from the same device. A guess from
+    /// the name gives way to a service the advertisement carries; a confirmed
+    /// label is never revisited, since a later advertisement may omit the
+    /// service an earlier one carried (or, rarely, carry another).
+    func refined(byAdvertisedServices services: [CBUUID]) -> DeviceProtocol.Identification {
+        guard !isConfirmed,
+              let found = DeviceProtocol.identify(name: nil, advertisedServices: services) else { return self }
+        return found
     }
 }
 
@@ -82,24 +166,74 @@ nonisolated enum DeviceProtocol: String, CaseIterable {
 /// (what a capture records) and what they decode to.
 nonisolated struct DecodedFrame {
     let raw: Data
-    let packet: GnimuPacket
+    let update: TelemetryUpdate
+    /// A stamp for the GNSS epoch this frame carries, in ms: RaceBox's iTOW, or
+    /// the Gnimu receiver's UTC timestamp. The fix-rate tracker reads it.
+    let gnssEpochMs: UInt32?
 }
 
-/// Turns the notification stream into frames. Notifications don't line up
-/// with frames, so a decoder buffers across calls.
-nonisolated protocol FrameDecoder {
+/// Turns what a device notifies into frames. It is told which characteristic
+/// each notification came from, so a protocol with several can keep state
+/// across them, and it buffers across calls because notifications needn't line
+/// up with frames.
+nonisolated protocol ProtocolSession {
     /// Adds the bytes of one notification and returns every frame they
     /// completed, oldest first.
-    mutating func feed(_ bytes: Data) -> [DecodedFrame]
+    mutating func receive(_ bytes: Data, from characteristic: CBUUID) -> [DecodedFrame]
 
-    /// Drops buffered bytes, for a new connection.
+    /// Drops buffered state, for a new connection.
     mutating func reset()
+
+    /// Notifications dropped as not being valid frames, this connection. Zero
+    /// for a protocol that doesn't count them.
+    var rejectedNotifications: Int { get }
+}
+
+extension ProtocolSession {
+    nonisolated var rejectedNotifications: Int { 0 }
+}
+
+/// The Gnimu protocol's session. Each notification on the frame characteristic
+/// is exactly one frame, so there is nothing to reassemble; one that isn't a
+/// valid frame (wrong length, or a spec version this build doesn't read) is
+/// dropped and counted.
+nonisolated struct GnimuFrameSession: ProtocolSession {
+    /// Notifications dropped as not valid frames, this connection.
+    private(set) var rejected = 0
+
+    mutating func receive(_ bytes: Data, from characteristic: CBUUID) -> [DecodedFrame] {
+        guard characteristic == DeviceProtocol.gnimuFrameCharacteristicUUID else { return [] }
+        do {
+            let frame = try GnimuFrameV1.Frame(bytes)
+            return [DecodedFrame(raw: bytes, update: frame.telemetryUpdate,
+                                 gnssEpochMs: Self.epochMs(of: frame))]
+        } catch {
+            rejected += 1
+            return []
+        }
+    }
+
+    mutating func reset() { rejected = 0 }
+
+    var rejectedNotifications: Int { rejected }
+
+    /// The GNSS epoch this frame carries, as the receiver's own UTC timestamp
+    /// in ms (modulo 2^32, since only differences matter). The receiver steps
+    /// it by exactly one period per solution, which makes it as good a
+    /// cadence reference as RaceBox's iTOW, whereas the frame's device time is
+    /// stamped as it is sent and wobbles. Frames that repeat a solution share
+    /// the value. Nil when the frame has no GNSS block or no valid timestamp.
+    static func epochMs(of frame: GnimuFrameV1.Frame) -> UInt32? {
+        guard frame.capabilities.contains(.gnss),
+              let utc = frame.value(.utcTimestamp), utc.isFinite, utc >= 0 else { return nil }
+        return UInt32(truncatingIfNeeded: Int64(utc.rounded()))
+    }
 }
 
 /// Reassembles RaceBox packets: finds the B5 62 sync, takes 88 bytes, and
 /// keeps it only if the checksum holds. A failed candidate costs one byte, so
 /// a stray sync pattern inside garbage doesn't swallow a real frame behind it.
-nonisolated struct RaceBoxFrameDecoder: FrameDecoder {
+nonisolated struct RaceBoxFrameDecoder: ProtocolSession {
     static let frameBytes = 88
 
     private var buffer: [UInt8] = []
@@ -112,14 +246,19 @@ nonisolated struct RaceBoxFrameDecoder: FrameDecoder {
             if syncOffset > 0 { buffer.removeFirst(syncOffset) }
             guard buffer.count >= Self.frameBytes else { break }
             let candidate = Data(buffer[0..<Self.frameBytes])
-            if let packet = GnimuPacket.parse(from: candidate) {
-                frames.append(DecodedFrame(raw: candidate, packet: packet))
+            if let packet = RaceBoxPacket.parse(from: candidate) {
+                frames.append(DecodedFrame(raw: candidate, update: packet.telemetryUpdate,
+                                           gnssEpochMs: packet.iTOW))
                 buffer.removeFirst(Self.frameBytes)
             } else {
                 buffer.removeFirst(1)
             }
         }
         return frames
+    }
+
+    mutating func receive(_ bytes: Data, from characteristic: CBUUID) -> [DecodedFrame] {
+        feed(bytes)
     }
 
     mutating func reset() {

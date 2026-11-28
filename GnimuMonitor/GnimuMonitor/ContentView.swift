@@ -25,6 +25,9 @@ struct ContentView: View {
     @StateObject private var ble = BLEManager()
     #endif
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @Environment(\.dismissWindow) private var dismissWindow
+    #endif
 
     var body: some View {
         Group {
@@ -35,6 +38,13 @@ struct ContentView: View {
             }
         }
         .sizesWindow(connected: ble.isConnected)
+        #if os(macOS)
+        // The console belongs to this window's connection, and mustn't be left
+        // as the only window of an app that is still connected.
+        .onDisappear { dismissWindow(id: ConsoleWindow.id) }
+        #else
+        .modifier(ConsoleCover(console: ble.console))
+        #endif
         #if DEBUG
         .modifier(DemoSize())
         #endif

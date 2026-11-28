@@ -32,9 +32,13 @@ struct DiscoveredDevice: Identifiable {
     /// not connectable, but kept briefly in case it comes back.
     var isStale: Bool = false
 
-    /// Fixed when the device is first listed: a later advertisement may omit
-    /// the service the first one carried.
-    let deviceProtocol: DeviceProtocol
+    /// What the scan says the device speaks. A label from the name alone is only
+    /// a first guess (`isProtocolConfirmed` false): an advertisement that carries
+    /// a service replaces it, and once confirmed it never changes, since a later
+    /// advertisement may omit the service the earlier one carried. Connecting
+    /// settles it for good, from the services the device actually exposes.
+    var deviceProtocol: DeviceProtocol
+    var isProtocolConfirmed: Bool
 
     /// The name from the latest advertisement. `peripheral.name` is the OS's
     /// cached copy, which keeps a device's old name until the next connection.
@@ -57,7 +61,9 @@ struct FixRateSample {
 class BLEManager: NSObject, ObservableObject {
 
     /// The protocol of the device being read.
-    private var deviceProtocol = DeviceProtocol.raceBox
+    /// The protocol of the device being read. Set from the scan, and corrected
+    /// when the connected device's services say otherwise.
+    private(set) var deviceProtocol = DeviceProtocol.raceBox
 
     /// How long without an advertisement before a device is dimmed, then removed.
     /// Kept above a couple of advertising intervals so a missed beacon doesn't flicker rows.
@@ -73,12 +79,18 @@ class BLEManager: NSObject, ObservableObject {
     /// Where commands are written, once discovered on the connected device.
     private var commandCharacteristic: CBCharacteristic?
     private var configCharacteristic: CBCharacteristic?
-    private var decoder = DeviceProtocol.raceBox.makeDecoder()
+    private var session = DeviceProtocol.raceBox.makeSession()
     private var lastUIUpdate: Date = .distantPast
     private let uiUpdateInterval: TimeInterval = 0.1
     private var pruneTimer: Timer?
     private var connectTimer: Timer?
     private var rateTimer: Timer?
+    #if DEBUG
+    /// The debug replay in progress, if any. See `startReplay`.
+    private var replayTask: Task<Void, Never>?
+    /// How many advertisements of each device `-logAdvertisements` has printed.
+    private var loggedAdvertisements: [UUID: Int] = [:]
+    #endif
 
     /// Derives fix-rate health from the iTOW timestamps of every parsed packet
     /// (not just those that pass the UI throttle).
@@ -92,6 +104,11 @@ class BLEManager: NSObject, ObservableObject {
     /// finishes has to outlive whichever panel happened to be on screen.
     let analysisRunner = AnalysisRunner()
 
+    /// The connected device's Console. Held here for the same reason, and so
+    /// what it fetched outlives the connection.
+    let console = DeviceConsole()
+    private var consoleCharacteristic: CBCharacteristic?
+
     private var cancellables = Set<AnyCancellable>()
     private let rateHistoryCapacity = 60   // ~1 sample per second
 
@@ -103,13 +120,43 @@ class BLEManager: NSObject, ObservableObject {
     @Published var isConnected = false
     @Published var isConnecting = false
     @Published var isScanning = false
-    @Published var latestPacket: GnimuPacket?
+    /// What the connected device has reported, merged across notifications and
+    /// published at the UI throttle. Nil until the first frame arrives.
+    @Published var telemetry: TelemetryState?
+    /// The same state, kept current on every frame between UI updates.
+    private var liveState = TelemetryState()
+
+    /// How a Gnimu-protocol stream is doing, judged from its frame headers and
+    /// refreshed once a second. Empty for a protocol with no such header.
+    @Published var streamHealth: StreamHealthReading = .empty
+    /// Value changes per second by vehicle channel key (see ChannelChangeTracker).
+    @Published var channelRates: [String: Double] = [:]
+    /// Notifications this connection dropped as not valid frames.
+    @Published var rejectedNotifications = 0
+    private var streamTracker = StreamHealthTracker()
+    private var channelTracker = ChannelChangeTracker()
     @Published var centralStateDescription = "Initializing…"
 
     /// True once the connected device is found to offer the configuration
     /// characteristic and a way to take commands: that is, newer Gnimu
     /// firmware. The Device panel appears only then.
     @Published var supportsDeviceControl = false
+
+    /// What the device says about itself, read once after connecting. The
+    /// identity comes from the standard Device Information Service; the schema
+    /// and device info are the Gnimu protocol's own characteristics.
+    @Published var deviceIdentity = DeviceIdentity()
+    @Published var gnimuSchema: GnimuSchema?
+    @Published var gnimuDeviceInfo: GnimuDeviceInfo?
+    /// The two characteristics' JSON as the device sent it, for the capture header.
+    private(set) var gnimuSchemaJSON: Data?
+    private(set) var gnimuDeviceInfoJSON: Data?
+
+    /// What a capture started now records about the device.
+    var capturedDeviceInfo: CapturedDeviceInfo {
+        CapturedDeviceInfo(identity: deviceIdentity, schemaJSON: gnimuSchemaJSON,
+                           infoJSON: gnimuDeviceInfoJSON)
+    }
     /// The device's configuration text, parsed. Nil until the read returns.
     @Published var deviceConfig: DeviceConfig?
 
@@ -127,9 +174,14 @@ class BLEManager: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        AppQuitGate.recorder = recorder
+        recorder.rejectedNotifications = { [weak self] in self?.session.rejectedNotifications ?? 0 }
         // queue: .main means every delegate callback arrives on the main thread,
         // so @Published mutations are always on the main thread as SwiftUI requires.
         central = CBCentralManager(delegate: self, queue: .main)
+        #if DEBUG
+        if Self.logsAdvertisements { NSLog("Gnimu Monitor: advertisement logging is on") }
+        #endif
 
         // A finished capture is analysed straight away. The parse takes seconds,
         // and a report that's already waiting beats one the user has to
@@ -153,6 +205,9 @@ class BLEManager: NSObject, ObservableObject {
 
     func startScanning() {
         guard central.state == .poweredOn else { return }
+        #if DEBUG
+        if Self.logsAdvertisements { NSLog("Gnimu Monitor: scanning started") }
+        #endif
         discoveredDevices = []
         // Allow duplicates so the OS keeps re-delivering advertisements; that's
         // how we refresh `lastSeen` and detect when a device drops off.
@@ -173,7 +228,7 @@ class BLEManager: NSObject, ObservableObject {
         dismissNotice()
         stopScanning()
         deviceProtocol = device.deviceProtocol
-        decoder = deviceProtocol.makeDecoder()
+        session = deviceProtocol.makeSession()
         selectedDeviceName = device.name
         connectedPeripheral = device.peripheral
         isConnecting = true
@@ -186,7 +241,20 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
 
+    /// The rate the device is meant to hold, for a capture's header: what the
+    /// fix-rate tracker has inferred for RaceBox, or what a Gnimu-protocol
+    /// device declares in its schema.
+    var captureNominalHz: Double? {
+        switch deviceProtocol {
+        case .raceBox: return fixRate.nominalHz
+        case .gnimu: return gnimuSchema?.rateHz
+        }
+    }
+
     func disconnect() {
+        #if DEBUG
+        if replayTask != nil { stopReplay(); return }
+        #endif
         guard let p = connectedPeripheral else { return }
         central.cancelPeripheralConnection(p)
     }
@@ -222,6 +290,26 @@ class BLEManager: NSObject, ObservableObject {
         configCharacteristic = nil
         supportsDeviceControl = false
         deviceConfig = nil
+        deviceIdentity = DeviceIdentity()
+        gnimuSchema = nil
+        gnimuDeviceInfo = nil
+        gnimuSchemaJSON = nil
+        gnimuDeviceInfoJSON = nil
+        consoleCharacteristic = nil
+        console.detach()
+    }
+
+    /// Makes the manager read as connected to a device of this protocol, for
+    /// the demo mode, which has no device to find it out from.
+    func presentAs(_ deviceProtocol: DeviceProtocol) {
+        self.deviceProtocol = deviceProtocol
+    }
+
+    /// Whether the Device tab is offered: a RaceBox-mode device that takes
+    /// commands, or any connected Gnimu-protocol device, which describes itself
+    /// even though it can't be commanded yet.
+    var hasDevicePanel: Bool {
+        supportsDeviceControl || (isConnected && deviceProtocol == .gnimu)
     }
 
     private func updateDeviceControlSupport() {
@@ -261,6 +349,7 @@ class BLEManager: NSObject, ObservableObject {
         rateHistory = []
         fixRate = .empty
         rateTracker.reset()
+        resetStreamHealth()
         rateTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.sampleRates()
         }
@@ -270,15 +359,30 @@ class BLEManager: NSObject, ObservableObject {
         rateTimer?.invalidate()
         rateTimer = nil
         rateTracker.reset()
+        resetStreamHealth()
         fixRate = .empty
         rateHistory = []
+    }
+
+    private func resetStreamHealth() {
+        streamTracker.reset()
+        channelTracker.reset()
+        streamHealth = .empty
+        channelRates = [:]
+        rejectedNotifications = 0
     }
 
     private func sampleRates() {
         let reading = rateTracker.evaluate()
         fixRate = reading
 
-        rateHistory.append(FixRateSample(sv: Int(latestPacket?.numSV ?? 0),
+        if liveState.header != nil {
+            streamHealth = streamTracker.evaluate(nominalHz: gnimuSchema?.rateHz)
+            channelRates = channelTracker.rates()
+            rejectedNotifications = session.rejectedNotifications
+        }
+
+        rateHistory.append(FixRateSample(sv: telemetry?.gnss?.satellites ?? 0,
                                          hz: reading.hz,
                                          missed: reading.missedFixes))
         if rateHistory.count > rateHistoryCapacity {
@@ -294,25 +398,32 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
 
-    private func ingest(_ notification: Data) {
-        var newestPacket: GnimuPacket?
-        for frame in decoder.feed(notification) {
-            // Record every packet for rate tracking and capture (not just
+    private func ingest(_ notification: Data, from characteristic: CBUUID) {
+        let now = Date()
+        var received = false
+        for frame in session.receive(notification, from: characteristic) {
+            // Record every frame for rate tracking and capture (not just
             // those that survive the UI throttle below).
-            recordPacketArrival(itow: frame.packet.iTOW)
-            recorder.record(frame: frame.raw)
-            newestPacket = frame.packet
-        }
-        if let packet = newestPacket {
-            let now = Date()
-            if now.timeIntervalSince(lastUIUpdate) >= uiUpdateInterval {
-                #if DEBUG
-                latestPacket = DemoLaunch.relocated(packet)   // -fakeLocation, for screenshots
-                #else
-                latestPacket = packet
-                #endif
-                lastUIUpdate = now
+            if let epoch = frame.gnssEpochMs { recordPacketArrival(itow: epoch) }
+            if let stream = deviceProtocol.captureStreamName(for: characteristic) {
+                recorder.record(frame: frame.raw, stream: stream)
             }
+            liveState.apply(frame.update, at: now)
+            if let header = frame.update.header {
+                streamTracker.record(deviceTimeMs: header.deviceTimeMs, sequence: header.sequence, at: now)
+            }
+            if let vehicle = frame.update.vehicle {
+                channelTracker.record(VehicleChannel.values(in: vehicle), at: now)
+            }
+            received = true
+        }
+        if received, now.timeIntervalSince(lastUIUpdate) >= uiUpdateInterval {
+            #if DEBUG
+            telemetry = DemoLaunch.relocated(liveState)   // -fakeLocation, for screenshots
+            #else
+            telemetry = liveState
+            #endif
+            lastUIUpdate = now
         }
     }
 }
@@ -342,6 +453,9 @@ extension BLEManager: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let rssi = RSSI.intValue
+        #if DEBUG
+        logAdvertisement(of: peripheral, advertisementData, rssi: rssi)
+        #endif
         // Only some advertisements carry the name (it rides in the scan
         // response), so a missing one says nothing about the name.
         let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
@@ -349,16 +463,40 @@ extension BLEManager: CBCentralManagerDelegate {
             discoveredDevices[i].rssi = rssi
             discoveredDevices[i].lastSeen = Date()
             discoveredDevices[i].isStale = false
+            // A guess from the name gives way to an advertisement that carries
+            // a service; a confirmed label is never revisited.
+            if let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] {
+                let label = DeviceProtocol.Identification(
+                    deviceProtocol: discoveredDevices[i].deviceProtocol,
+                    isConfirmed: discoveredDevices[i].isProtocolConfirmed)
+                    .refined(byAdvertisedServices: services)
+                #if DEBUG
+                if label.deviceProtocol != discoveredDevices[i].deviceProtocol {
+                    logLabel("relabelled", peripheral, name: advertisedName ?? peripheral.name,
+                             services: services, label: label)
+                }
+                #endif
+                discoveredDevices[i].deviceProtocol = label.deviceProtocol
+                discoveredDevices[i].isProtocolConfirmed = label.isConfirmed
+            }
+            // Last, because sorting moves every device: `i` is only this
+            // device's index until the list is reordered. Done earlier, the
+            // label above went to whichever device had taken its place.
             if let advertisedName, advertisedName != discoveredDevices[i].advertisedName {
                 discoveredDevices[i].advertisedName = advertisedName
                 sortDiscoveredDevices()
             }
         } else {
             let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
-            guard let deviceProtocol = DeviceProtocol.identify(name: advertisedName ?? peripheral.name,
-                                                               advertisedServices: services) else { return }
+            guard let found = DeviceProtocol.identify(name: advertisedName ?? peripheral.name,
+                                                      advertisedServices: services) else { return }
+            #if DEBUG
+            logLabel("added", peripheral, name: advertisedName ?? peripheral.name,
+                     services: services, label: found)
+            #endif
             discoveredDevices.append(DiscoveredDevice(peripheral: peripheral, rssi: rssi, lastSeen: Date(),
-                                                      deviceProtocol: deviceProtocol,
+                                                      deviceProtocol: found.deviceProtocol,
+                                                      isProtocolConfirmed: found.isConfirmed,
                                                       advertisedName: advertisedName))
             sortDiscoveredDevices()
         }
@@ -382,11 +520,15 @@ extension BLEManager: CBCentralManagerDelegate {
         cancelConnectTimer()
         isConnecting = false
         isConnected = true
-        decoder.reset()
+        session.reset()
         clearDeviceControl()
+        console.beginConnection(deviceName: selectedDeviceName)
         recorder.beginSession()
         startRateTimer()
-        peripheral.discoverServices([deviceProtocol.serviceUUID, GnimuDevice.serviceUUID])
+        // Ask for every protocol's service, not just the one the scan guessed,
+        // so the right one is found even if the guess was wrong.
+        peripheral.discoverServices(DeviceProtocol.allServiceUUIDs
+                                    + [GnimuDevice.serviceUUID, DeviceIdentity.serviceUUID])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -408,8 +550,9 @@ extension BLEManager: CBCentralManagerDelegate {
         connectedPeripheral = nil
         selectedPeripheral = nil
         selectedDeviceName = nil
-        latestPacket = nil
-        decoder.reset()
+        telemetry = nil
+        liveState = TelemetryState()
+        session.reset()
         clearDeviceControl()
     }
 }
@@ -418,13 +561,38 @@ extension BLEManager: CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let services = peripheral.services else { return }
+
+        // The services the device actually exposes are the last word on what it
+        // speaks. If the scan guessed otherwise (a name can be overridden), go
+        // with the services.
+        if let actual = DeviceProtocol.resolve(discoveredServices: services.map(\.uuid)),
+           actual != deviceProtocol {
+            deviceProtocol = actual
+            session = actual.makeSession()
+        }
+
         for service in services {
-            if service.uuid == deviceProtocol.serviceUUID {
-                peripheral.discoverCharacteristics(
-                    [deviceProtocol.notifyCharacteristicUUID, GnimuDevice.commandCharacteristicUUID],
-                    for: service)
-            } else if service.uuid == GnimuDevice.serviceUUID {
+            switch service.uuid {
+            case deviceProtocol.serviceUUID:
+                switch deviceProtocol {
+                case .raceBox:
+                    peripheral.discoverCharacteristics(
+                        deviceProtocol.notifyCharacteristicUUIDs + [GnimuDevice.commandCharacteristicUUID],
+                        for: service)
+                case .gnimu:
+                    peripheral.discoverCharacteristics(
+                        deviceProtocol.notifyCharacteristicUUIDs
+                            + [DeviceProtocol.gnimuSchemaCharacteristicUUID,
+                               DeviceProtocol.gnimuDeviceInfoCharacteristicUUID,
+                               DeviceProtocol.gnimuConsoleCharacteristicUUID],
+                        for: service)
+                }
+            case GnimuDevice.serviceUUID:
                 peripheral.discoverCharacteristics([GnimuDevice.configCharacteristicUUID], for: service)
+            case DeviceIdentity.serviceUUID:
+                peripheral.discoverCharacteristics(DeviceIdentity.characteristicUUIDs, for: service)
+            default:
+                break
             }
         }
     }
@@ -433,17 +601,30 @@ extension BLEManager: CBPeripheralDelegate {
                     didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard let chars = service.characteristics else { return }
         for char in chars {
-            switch char.uuid {
-            case deviceProtocol.notifyCharacteristicUUID:
+            if deviceProtocol.notifyCharacteristicUUIDs.contains(char.uuid) {
                 peripheral.setNotifyValue(true, for: char)
+                continue
+            }
+            switch char.uuid {
             case GnimuDevice.commandCharacteristicUUID:
                 commandCharacteristic = char
             case GnimuDevice.configCharacteristicUUID:
                 configCharacteristic = char
                 // Fixed at boot, so one read is enough.
                 peripheral.readValue(for: char)
+            case DeviceProtocol.gnimuSchemaCharacteristicUUID,
+                 DeviceProtocol.gnimuDeviceInfoCharacteristicUUID:
+                // Both describe the device as set up, and don't change while
+                // connected: one read each.
+                peripheral.readValue(for: char)
+            case DeviceProtocol.gnimuConsoleCharacteristicUUID:
+                // Ready for commands once notifications are confirmed on.
+                consoleCharacteristic = char
+                peripheral.setNotifyValue(true, for: char)
             default:
-                break
+                if DeviceIdentity.characteristicUUIDs.contains(char.uuid) {
+                    peripheral.readValue(for: char)
+                }
             }
         }
         updateDeviceControlSupport()
@@ -452,10 +633,134 @@ extension BLEManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral,
                     didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard let value = characteristic.value else { return }
-        if characteristic.uuid == GnimuDevice.configCharacteristicUUID {
+        let uuid = characteristic.uuid
+        if deviceProtocol.notifyCharacteristicUUIDs.contains(uuid) {
+            ingest(value, from: uuid)
+        } else if uuid == DeviceProtocol.gnimuConsoleCharacteristicUUID {
+            console.receive(value)
+        } else if uuid == GnimuDevice.configCharacteristicUUID {
             deviceConfig = String(data: value, encoding: .utf8).flatMap { DeviceConfig(text: $0) }
+        } else if uuid == DeviceProtocol.gnimuSchemaCharacteristicUUID {
+            gnimuSchema = GnimuSchema.parse(value)
+            gnimuSchemaJSON = value
+        } else if uuid == DeviceProtocol.gnimuDeviceInfoCharacteristicUUID {
+            gnimuDeviceInfo = GnimuDeviceInfo.parse(value)
+            gnimuDeviceInfoJSON = value
+            console.listedCommands = gnimuDeviceInfo?.consoleCommands
         } else {
-            ingest(value)
+            var identity = deviceIdentity
+            if identity.record(value, for: uuid) {
+                deviceIdentity = identity
+                console.firmware = identity.firmware
+            }
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                    didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard characteristic.uuid == DeviceProtocol.gnimuConsoleCharacteristicUUID,
+              characteristic.isNotifying else { return }
+        console.attach { [weak self, weak peripheral] data in
+            guard let char = self?.consoleCharacteristic else { return }
+            peripheral?.writeValue(data, for: char, type: .withResponse)
         }
     }
 }
+
+
+#if DEBUG
+// MARK: - Replay (debug builds only)
+
+extension BLEManager {
+    /// Plays `capture` back through the live path, as if a device of its
+    /// protocol were connected and sending at the recorded times. Each frame
+    /// goes through `ingest` like a real notification, so the decoder, the
+    /// state merge and the throttle are all exercised. Ends at the last frame,
+    /// leaving the final state on screen, or loops.
+    func startReplay(_ capture: ReplayCapture, speed: Double = 1, loop: Bool = false) {
+        stopReplay()
+        deviceProtocol = capture.deviceProtocol
+        session = capture.deviceProtocol.makeSession()
+        liveState = TelemetryState()
+        telemetry = nil
+        deviceIdentity = capture.identity
+        gnimuSchemaJSON = capture.schemaJSON
+        gnimuDeviceInfoJSON = capture.infoJSON
+        gnimuSchema = capture.schemaJSON.flatMap { GnimuSchema.parse($0) }
+        gnimuDeviceInfo = capture.infoJSON.flatMap { GnimuDeviceInfo.parse($0) }
+        selectedDeviceName = capture.deviceName.map { "\($0) (replay)" } ?? "Replay"
+        isConnecting = false
+        isConnected = true
+        startRateTimer()
+
+        let pace = max(speed, 0.01)
+        replayTask = Task { [weak self] in
+            repeat {
+                let clock = ContinuousClock()
+                let start = clock.now
+                for frame in capture.frames {
+                    let due = start + .seconds(frame.t / pace)
+                    if due > clock.now { try? await Task.sleep(until: due, clock: clock) }
+                    guard let self, !Task.isCancelled else { return }
+                    if let characteristic = capture.characteristics[frame.stream] {
+                        self.ingest(frame.data, from: characteristic)
+                    }
+                }
+            } while loop && !Task.isCancelled
+        }
+    }
+
+    func stopReplay() {
+        guard replayTask != nil else { return }
+        replayTask?.cancel()
+        replayTask = nil
+        stopRateTimer()
+        telemetry = nil
+        liveState = TelemetryState()
+        session.reset()
+        selectedDeviceName = nil
+        isConnected = false
+    }
+}
+
+// MARK: - Advertisement logging (debug builds only)
+
+extension BLEManager {
+    /// True when launched with `-logAdvertisements`.
+    fileprivate static var logsAdvertisements: Bool {
+        CommandLine.arguments.contains("-logAdvertisements")
+    }
+
+    /// With `-logAdvertisements`, logs the first few advertisements of each
+    /// device exactly as CoreBluetooth delivered them: which keys each callback
+    /// carried, and whether the service and the name arrive together or apart.
+    /// For checking how a device's advertising packet and scan response reach
+    /// the app.
+    /// With `-logAdvertisements`, says each time a device is given or changes
+    /// its protocol label, and what the advertisement behind it carried. These
+    /// are not capped, unlike the advertisement log, so a device that drops off
+    /// and is listed again shows up.
+    fileprivate func logLabel(_ event: String, _ peripheral: CBPeripheral, name: String?,
+                              services: [CBUUID], label: DeviceProtocol.Identification) {
+        guard Self.logsAdvertisements else { return }
+        NSLog("Gnimu Monitor: Label \(event) for \(peripheral.identifier.uuidString.prefix(8)) "
+              + "\(name.map { "\"\($0)\"" } ?? "no name"): services "
+              + "\(services.isEmpty ? "none" : services.map(\.uuidString).joined(separator: " ")) → "
+              + "\(label.deviceProtocol.displayName) (\(label.isConfirmed ? "from a service" : "guessed from the name"))")
+    }
+
+    fileprivate func logAdvertisement(of peripheral: CBPeripheral, _ data: [String: Any], rssi: Int) {
+        guard Self.logsAdvertisements else { return }
+        let count = loggedAdvertisements[peripheral.identifier, default: 0]
+        guard count < 8 else { return }
+        loggedAdvertisements[peripheral.identifier] = count + 1
+
+        let services = (data[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID])?.map(\.uuidString) ?? []
+        let name = data[CBAdvertisementDataLocalNameKey] as? String
+        let keys = data.keys.sorted().joined(separator: ", ")
+        NSLog("Gnimu Monitor: Advert \(count + 1) of \(peripheral.identifier.uuidString.prefix(8)) rssi \(rssi): "
+              + "name \(name.map { "\"\($0)\"" } ?? "none"), services \(services.isEmpty ? "none" : services.joined(separator: " ")), "
+              + "cached name \(peripheral.name.map { "\"\($0)\"" } ?? "none"), keys [\(keys)]")
+    }
+}
+#endif

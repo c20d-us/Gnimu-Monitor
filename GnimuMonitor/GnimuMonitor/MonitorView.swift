@@ -22,32 +22,57 @@ import UIKit
 
 /// A panel the connected screen can show. The tab strip in the wide and
 /// stacked layouts offers `stripTabs`; the swipeable deck pages through
-/// `deckPages`, which adds the map and the g-force meter.
+/// `deckPages`, which adds the map and the g-force meter. Which of them a device
+/// gets depends on what it provides (see `DeviceProfile`).
 enum MonitorPanel: String, Identifiable {
-    case map, data, fixRate, gForce, level, capture, device
+    case map, data, fixRate, streamHealth, gForce, level, capture, device, vehicle
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .map:     return "Map"
-        case .data:    return "Data"
-        case .fixRate: return "Fix Rate"
-        case .gForce:  return "G-Force"
-        case .level:   return "Level"
-        case .capture: return "Capture"
-        case .device:  return "Device"
+        case .map:          return "Map"
+        case .data:         return "Data"
+        case .fixRate:      return "Fix Rate"
+        case .streamHealth: return "Stream"
+        case .gForce:       return "G-Force"
+        case .level:        return "Level"
+        case .capture:      return "Capture"
+        case .device:       return "Device"
+        case .vehicle:      return "Vehicle"
         }
     }
 
-    /// Panels the tab strip offers. The Device panel exists only for devices
-    /// that offer configuration and commands.
-    static func stripTabs(hasDevice: Bool) -> [MonitorPanel] {
-        [.data, .fixRate, .level, .capture] + (hasDevice ? [.device] : [])
+    /// Panels the tab strip offers. The map, or for a device with no position
+    /// the vehicle panel, fills the main area instead of being a tab. The
+    /// Device panel exists for a device that offers configuration and commands,
+    /// or that is a Gnimu-protocol device, which describes itself.
+    static func stripTabs(profile: DeviceProfile, hasDevice: Bool) -> [MonitorPanel] {
+        var tabs: [MonitorPanel] = []
+        // With a position, the map is the main area and the vehicle is a tab;
+        // without one, the vehicle panel is the main area.
+        if profile.hasVehicle && profile.mapIsPrimary { tabs.append(.vehicle) }
+        if profile.hasGnss || profile.hasImu { tabs.append(.data) }
+        if profile.hasReceiverClock { tabs.append(.fixRate) }
+        if profile.hasStreamHeader { tabs.append(.streamHealth) }
+        if profile.hasImu { tabs.append(.level) }
+        if hasDevice { tabs.append(.device) }
+        tabs.append(.capture)   // always last
+        return tabs
     }
 
     /// Pages of the swipeable deck, in order.
-    static func deckPages(hasDevice: Bool) -> [MonitorPanel] {
-        [.map, .data, .fixRate, .gForce, .level, .capture] + (hasDevice ? [.device] : [])
+    static func deckPages(profile: DeviceProfile, hasDevice: Bool) -> [MonitorPanel] {
+        var pages: [MonitorPanel] = []
+        if profile.hasGnss { pages.append(.map) }
+        if profile.hasVehicle { pages.append(.vehicle) }
+        if profile.hasGnss || profile.hasImu { pages.append(.data) }
+        if profile.hasReceiverClock { pages.append(.fixRate) }
+        if profile.hasStreamHeader { pages.append(.streamHealth) }
+        if profile.hasImu { pages.append(.gForce) }
+        if profile.hasImu { pages.append(.level) }
+        if hasDevice { pages.append(.device) }
+        pages.append(.capture)   // always last
+        return pages
     }
 }
 
@@ -89,7 +114,16 @@ struct MonitorView: View {
     /// launch (per-session state, not @AppStorage): the deck opens on its
     /// first page, and the strip layouts, which show the map permanently,
     /// read it as Data (see `stripSelection`).
-    @State private var selected: MonitorPanel = .map
+    @State private var selected: MonitorPanel = MonitorView.initialPanel
+
+    /// The panel shown first. Debug builds can ask for another with `-startPanel`.
+    private static var initialPanel: MonitorPanel {
+        #if DEBUG
+        return DemoLaunch.startPanel ?? .map
+        #else
+        return .map
+        #endif
+    }
     /// The map's zoom, follow mode and style, held here so they survive a
     /// layout change that rebuilds the map view.
     @StateObject private var mapState = MapState()
@@ -128,35 +162,58 @@ struct MonitorView: View {
 
     // MARK: - Shared pieces
 
+    /// What the connected device provides, which decides the panels offered.
+    private var profile: DeviceProfile {
+        DeviceProfile(telemetry: ble.telemetry, deviceProtocol: ble.deviceProtocol)
+    }
+
     private var stripTabs: [MonitorPanel] {
-        MonitorPanel.stripTabs(hasDevice: ble.supportsDeviceControl)
+        MonitorPanel.stripTabs(profile: profile, hasDevice: ble.hasDevicePanel)
     }
 
     /// The panel the tab strip shows. The map and g-force pages exist only in
-    /// the deck, so a selection of either reads as Data when the strip is on
-    /// screen, without losing the deck's selection.
+    /// the deck, so a selection of either reads as the first tab (Data, for a
+    /// device with a position) when the strip is on screen, without losing the
+    /// deck's selection.
     private var stripSelection: MonitorPanel {
-        stripTabs.contains(selected) ? selected : .data
+        stripTabs.contains(selected) ? selected : (stripTabs.first ?? .capture)
     }
 
+    @ViewBuilder
     private var glanceBox: some View {
-        GlanceBox(packet: ble.latestPacket, fixRate: ble.fixRate)
-            .padding(12)
+        Group {
+            if profile.hasGnss || !profile.hasVehicle {
+                GlanceBox(telemetry: ble.telemetry, fixRate: ble.fixRate)
+            } else {
+                VehicleGlanceBox(telemetry: ble.telemetry, streamHealth: ble.streamHealth,
+                                 schema: ble.gnimuSchema)
+            }
+        }
+        .padding(12)
     }
 
+    /// The main area beside or above the panels: the map for a device with a
+    /// position, otherwise the vehicle panel.
+    @ViewBuilder
     private var mapPanel: some View {
-        MapPanel(packet: ble.latestPacket, state: mapState)
+        if profile.mapIsPrimary {
+            MapPanel(telemetry: ble.telemetry, state: mapState)
+        } else {
+            VehiclePanel(ble: ble)
+        }
     }
 
     @ViewBuilder
     private var panelContent: some View {
         switch stripSelection {
         case .fixRate: FixRatePanel(ble: ble)
-        case .level:   LevelPanel(packet: ble.latestPacket)
+        case .streamHealth: StreamHealthPanel(ble: ble)
+        case .level:   LevelPanel(telemetry: ble.telemetry)
         case .capture: RecordPanel(ble: ble, recorder: ble.recorder,
                                    analysis: ble.analysisRunner)
-        case .device:  DevicePanel(ble: ble, recorder: ble.recorder)
-        default:       DataPanel(packet: ble.latestPacket)
+        case .device:  DeviceTab(ble: ble)
+        case .vehicle: VehiclePanel(ble: ble)
+        case .map, .gForce, .data: DataPanel(telemetry: ble.telemetry)
         }
     }
 
@@ -275,21 +332,54 @@ private struct CompactMonitor: View {
     @ObservedObject var mapState: MapState
     @Binding var selected: MonitorPanel
 
+    private var profile: DeviceProfile {
+        DeviceProfile(telemetry: ble.telemetry, deviceProtocol: ble.deviceProtocol)
+    }
+
+    private var pages: [MonitorPanel] {
+        MonitorPanel.deckPages(profile: profile, hasDevice: ble.hasDevicePanel)
+    }
+
+    /// The page shown. A selection the device has no page for (the map, on a
+    /// device with no position) reads as the first page that it does have.
+    private var deckSelection: Binding<MonitorPanel> {
+        Binding(get: { pages.contains(selected) ? selected : (pages.first ?? .capture) },
+                set: { selected = $0 })
+    }
+
+    @ViewBuilder
+    private func page(_ panel: MonitorPanel) -> some View {
+        switch panel {
+        case .map:          MapPage(telemetry: ble.telemetry, mapState: mapState)
+        case .data:         DataPanel(telemetry: ble.telemetry)
+        case .vehicle:      TitledPage("Vehicle") { VehiclePanel(ble: ble) }
+        case .fixRate:      TitledPage("Fix Rate") { FixRatePanel(ble: ble) }
+        case .streamHealth: TitledPage("Stream Health") { StreamHealthPanel(ble: ble) }
+        case .gForce:       TitledPage("G-Force") { GForcePanel(telemetry: ble.telemetry) }
+        case .level:        TitledPage("Level") { LevelPanel(telemetry: ble.telemetry) }
+        case .capture:
+            TitledPage("Capture") {
+                RecordPanel(ble: ble, recorder: ble.recorder, analysis: ble.analysisRunner)
+            }
+        case .device:       DeviceTab(ble: ble)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            GlanceBox(packet: ble.latestPacket, fixRate: ble.fixRate)
-                .padding(12)
+            Group {
+                if profile.hasGnss || !profile.hasVehicle {
+                    GlanceBox(telemetry: ble.telemetry, fixRate: ble.fixRate)
+                } else {
+                    VehicleGlanceBox(telemetry: ble.telemetry, streamHealth: ble.streamHealth,
+                                 schema: ble.gnimuSchema)
+                }
+            }
+            .padding(12)
 
-            TabView(selection: $selected) {
-                MapPage(packet: ble.latestPacket, mapState: mapState).tag(MonitorPanel.map)
-                DataPanel(packet: ble.latestPacket).tag(MonitorPanel.data)
-                TitledPage("Fix Rate") { FixRatePanel(ble: ble) }.tag(MonitorPanel.fixRate)
-                TitledPage("G-Force") { GForcePanel(packet: ble.latestPacket) }.tag(MonitorPanel.gForce)
-                TitledPage("Level") { LevelPanel(packet: ble.latestPacket) }.tag(MonitorPanel.level)
-                TitledPage("Capture") { RecordPanel(ble: ble, recorder: ble.recorder, analysis: ble.analysisRunner) }
-                    .tag(MonitorPanel.capture)
-                if ble.supportsDeviceControl {
-                    DevicePanel(ble: ble, recorder: ble.recorder).tag(MonitorPanel.device)
+            TabView(selection: deckSelection) {
+                ForEach(pages) { panel in
+                    page(panel).tag(panel)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
@@ -324,17 +414,17 @@ private struct TitledPage<Content: View>: View {
 
 /// Full-page g-force meter — a deck-only panel (not shown in the wide or stacked layouts).
 private struct GForcePanel: View {
-    let packet: GnimuPacket?
+    let telemetry: TelemetryState?
 
     private var gMagnitude: Double {
-        let x = packet?.accelX ?? 0, y = packet?.accelY ?? 0
+        let x = telemetry?.imu?.longitudinalG ?? 0, y = telemetry?.imu?.lateralG ?? 0
         return (x * x + y * y).squareRoot()
     }
 
     var body: some View {
         VStack(spacing: 20) {
             // Matches the data-panel axis mapping (x: longitudinal, y: lateral).
-            GForceMeter(x: packet?.accelY ?? 0, y: packet?.accelX ?? 0)
+            GForceMeter(x: telemetry?.imu?.lateralG ?? 0, y: telemetry?.imu?.longitudinalG ?? 0)
                 .frame(width: 260, height: 260)
             Text(String(format: "%.2f g", gMagnitude))
                 .font(.title2.weight(.semibold))
@@ -389,12 +479,12 @@ private struct GForceMeter: View {
 /// below it stays part of the TabView so a horizontal swipe there flips pages
 /// instead of being eaten by the map's own pan gesture.
 private struct MapPage: View {
-    let packet: GnimuPacket?
+    let telemetry: TelemetryState?
     @ObservedObject var mapState: MapState
 
     var body: some View {
         VStack(spacing: 0) {
-            MapPanel(packet: packet, state: mapState)
+            MapPanel(telemetry: telemetry, state: mapState)
 
             // Empty strip that stays part of the TabView, giving the page dots
             // room and a place to swipe without the map eating the gesture.
