@@ -104,6 +104,11 @@ class BLEManager: NSObject, ObservableObject {
     /// finishes has to outlive whichever panel happened to be on screen.
     let analysisRunner = AnalysisRunner()
 
+    /// The connected device's Console. Held here for the same reason, and so
+    /// what it fetched outlives the connection.
+    let console = DeviceConsole()
+    private var consoleCharacteristic: CBCharacteristic?
+
     private var cancellables = Set<AnyCancellable>()
     private let rateHistoryCapacity = 60   // ~1 sample per second
 
@@ -290,6 +295,8 @@ class BLEManager: NSObject, ObservableObject {
         gnimuDeviceInfo = nil
         gnimuSchemaJSON = nil
         gnimuDeviceInfoJSON = nil
+        consoleCharacteristic = nil
+        console.detach()
     }
 
     /// Makes the manager read as connected to a device of this protocol, for
@@ -515,6 +522,7 @@ extension BLEManager: CBCentralManagerDelegate {
         isConnected = true
         session.reset()
         clearDeviceControl()
+        console.beginConnection(deviceName: selectedDeviceName)
         recorder.beginSession()
         startRateTimer()
         // Ask for every protocol's service, not just the one the scan guessed,
@@ -575,7 +583,8 @@ extension BLEManager: CBPeripheralDelegate {
                     peripheral.discoverCharacteristics(
                         deviceProtocol.notifyCharacteristicUUIDs
                             + [DeviceProtocol.gnimuSchemaCharacteristicUUID,
-                               DeviceProtocol.gnimuDeviceInfoCharacteristicUUID],
+                               DeviceProtocol.gnimuDeviceInfoCharacteristicUUID,
+                               DeviceProtocol.gnimuConsoleCharacteristicUUID],
                         for: service)
                 }
             case GnimuDevice.serviceUUID:
@@ -608,6 +617,10 @@ extension BLEManager: CBPeripheralDelegate {
                 // Both describe the device as set up, and don't change while
                 // connected: one read each.
                 peripheral.readValue(for: char)
+            case DeviceProtocol.gnimuConsoleCharacteristicUUID:
+                // Ready for commands once notifications are confirmed on.
+                consoleCharacteristic = char
+                peripheral.setNotifyValue(true, for: char)
             default:
                 if DeviceIdentity.characteristicUUIDs.contains(char.uuid) {
                     peripheral.readValue(for: char)
@@ -623,6 +636,8 @@ extension BLEManager: CBPeripheralDelegate {
         let uuid = characteristic.uuid
         if deviceProtocol.notifyCharacteristicUUIDs.contains(uuid) {
             ingest(value, from: uuid)
+        } else if uuid == DeviceProtocol.gnimuConsoleCharacteristicUUID {
+            console.receive(value)
         } else if uuid == GnimuDevice.configCharacteristicUUID {
             deviceConfig = String(data: value, encoding: .utf8).flatMap { DeviceConfig(text: $0) }
         } else if uuid == DeviceProtocol.gnimuSchemaCharacteristicUUID {
@@ -631,9 +646,23 @@ extension BLEManager: CBPeripheralDelegate {
         } else if uuid == DeviceProtocol.gnimuDeviceInfoCharacteristicUUID {
             gnimuDeviceInfo = GnimuDeviceInfo.parse(value)
             gnimuDeviceInfoJSON = value
+            console.listedCommands = gnimuDeviceInfo?.consoleCommands
         } else {
             var identity = deviceIdentity
-            if identity.record(value, for: uuid) { deviceIdentity = identity }
+            if identity.record(value, for: uuid) {
+                deviceIdentity = identity
+                console.firmware = identity.firmware
+            }
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                    didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard characteristic.uuid == DeviceProtocol.gnimuConsoleCharacteristicUUID,
+              characteristic.isNotifying else { return }
+        console.attach { [weak self, weak peripheral] data in
+            guard let char = self?.consoleCharacteristic else { return }
+            peripheral?.writeValue(data, for: char, type: .withResponse)
         }
     }
 }

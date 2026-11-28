@@ -69,6 +69,12 @@ struct GnimuSchemaTests {
 
 struct GnimuDeviceInfoParsingTests {
 
+    @Test func readsTheConsoleCommandsWhenListed() {
+        let listed = GnimuDeviceInfo.parse(data(#"{"v":1,"console":["D","E","V","P","n"]}"#))
+        #expect(listed?.consoleCommands == ["D", "E", "V", "P", "n"])
+        #expect(GnimuDeviceInfo.parse(data(#"{"v":1}"#))?.consoleCommands == nil)
+    }
+
     @Test func readsTheSpecsExample() throws {
         let info = try #require(GnimuDeviceInfo.parse(data("""
             {"v":1,

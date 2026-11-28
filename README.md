@@ -1,8 +1,8 @@
 <p>
   <img src="https://raw.githubusercontent.com/c20d-us/Gnimu-branding/main/svg/gnimu-icon-default-rounded.svg" alt="Gnimu icon" height="72">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/c20d-us/Gnimu-branding/main/wordmark/gnimu-wordmark-transparent-white.svg">
-    <img src="https://raw.githubusercontent.com/c20d-us/Gnimu-branding/main/wordmark/gnimu-wordmark-transparent-navy.svg" alt="gnimu" height="72">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/c20d-us/Gnimu-branding/main/wordmark/gnimu-labs-wordmark-transparent-white.svg">
+    <img src="https://raw.githubusercontent.com/c20d-us/Gnimu-branding/main/wordmark/gnimu-labs-wordmark-transparent-navy.svg" alt="gnimu labs" height="72">
   </picture>
 </p>
 
@@ -42,11 +42,13 @@ Ground speed in the middle, with battery level (and charging state), satellite c
 - **Level:** a bubble level for mounting the device, driven by the IMU, with pitch and roll readouts. The bubble turns green when the device is within half a degree of level.
 - **G-Force (iPhone):** a lateral and longitudinal g meter with the current magnitude.
 - **Capture:** record the stream, and see the result. See below.
-- **Device:** what the device was built with, and three commands to send it. See below.
+- **Device:** what the device was built with, and either three commands to send it or, on a device that speaks the Gnimu protocol, a diagnostics console. See below.
 
 ## Device configuration and commands
 
-Newer Gnimu firmware lets a connected client read the device's configuration and send it commands (see the Gnimu [device commands documentation](https://github.com/c20d-us/Gnimu/blob/main/docs/device-commands.md)). When the connected device offers both, a **Device** panel appears. A device without them shows no Device panel.
+Newer Gnimu firmware lets a connected client read the device's configuration and send it commands (see the Gnimu [device commands documentation](https://github.com/c20d-us/Gnimu/blob/main/docs/device-commands.md)). When the connected device offers both, a **Device** panel appears. A RaceBox-protocol device without them shows no Device panel.
+
+A device that speaks the [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol), such as [Gnimu-CAN](https://github.com/c20d-us/Gnimu-CAN), always has a Device panel. It shows what the device reports about itself, read-only, and offers the [diagnostics console](#diagnostics-console) if the device has one. The rest of this section is about the RaceBox-protocol panel.
 
 - **Firmware:** the device ID, firmware version and revision, build time and target board.
 - **Configuration:** the settings the firmware was built with: GNSS constellations, dynamic mode, fix rate and minimum satellite elevation; IMU axis orientation and accelerometer and gyro smoothing; BLE protocol and transmit power; and, on battery boards, the cutoff, critical, warning and full voltages. These are fixed when the firmware is built, and the Monitor only reads them.
@@ -54,6 +56,28 @@ Newer Gnimu firmware lets a connected client read the device's configuration and
 
 All three commands are disabled while a capture is recording, since each would disturb it. The Device panel says so while they are disabled. The device requires no pairing, so any client in range can send these commands.
 
+## Diagnostics console
+
+A Gnimu-protocol device with a [Console](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#console) can report on itself over Bluetooth. Choose **Open Console** at the top of the **Device** panel. It covers the screen on iPhone and iPad, and opens in its own window on the Mac. The console only reads: a device refuses any command that would change it.
+
+The buttons shown are the ones the device says it accepts:
+
+| Button | Command | What comes back |
+|---|---|---|
+| **Report** | `D` | The diagnostics report |
+| **Events** | `E` | The device's event log |
+| **Version** | `V` | Firmware version and settings |
+| **App Setup** | `P` | How to set up another app to read the device |
+| **Live** | a number | A status line about once a second |
+
+- **Replies** are shown as the device wrote them, and scroll both ways so tables stay aligned. Each button keeps its latest reply. Choose the selected button again to fetch a fresh one.
+- **Live** asks for 60 lines, which wrap, and turns into **Stop** while they arrive. The latest 300 lines are kept. Choosing another view, sending a command or closing the console stops it.
+- **Command field:** anything else can be typed, such as `E 20` for the last 20 events, or `300` for a longer live run (`0` stops it). Replies to other commands appear under **Custom**. What a command does is up to the device.
+- **Copy** acts on what's on screen.
+- **Share** offers **This Reply**, what's on screen, or **All Reports**. All Reports fetches the version, app setup, report and event log, then shows **Share File**: one text file holding all four, with the time, device name, firmware version and app version.
+- **After a disconnect**, what was fetched stays readable and shareable. Connecting again starts afresh.
+
+Console replies, including shared files, can contain the device's ID. Check them before posting them publicly. They aren't saved in captures.
 
 ## Capture and analysis
 

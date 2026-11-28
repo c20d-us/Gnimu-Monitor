@@ -128,6 +128,8 @@ struct GnimuDevicePanel: View {
         let summary = summary
         ScrollView {
             VStack(spacing: 12) {
+                // First, so it isn't below a long list of settings.
+                ConsoleCard(console: ble.console)
                 if summary.isEmpty {
                     section("Device") {
                         Text("No device information yet")

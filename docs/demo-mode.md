@@ -53,9 +53,13 @@ realistic data, with the Device-panel commands responding as if real.
 3. **Fake commands.** `send()` currently needs a peripheral and command
    characteristic; in demo mode route to a handler that updates the fake
    device.
-4. **Release gating.** Remove `#if DEBUG` from what demo mode needs; keep the
+4. **Console.** Give the demo Gnimu-CAN a Console: attach a `DeviceConsole` to
+   canned replies for `D`, `E`, `V`, `P` and live status, each with its `> `
+   line and end byte, so they take the real path. Capture them from a real
+   device with **Share** > **All Reports**, and replace the device ID before committing them.
+5. **Release gating.** Remove `#if DEBUG` from what demo mode needs; keep the
    launch-argument tooling (`-demoMonitor`, `-replay`, ...) debug-only.
-5. **Review notes.** Update `docs/app-store/review-notes.md` to point
+6. **Review notes.** Update `docs/app-store/review-notes.md` to point
    reviewers at the Demo section instead of the "no devices found" dead end.
 
 Estimate: 1-2 focused days; picker/model change first (it touches existing
