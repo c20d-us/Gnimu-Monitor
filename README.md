@@ -13,48 +13,71 @@
 ![License: GPL v3+](https://img.shields.io/badge/license-GPLv3%2B-blue)
 ![Xcode 26.5+](https://img.shields.io/badge/Xcode-26.5%2B-lightgrey)
 
-A macOS/iOS app for monitoring real-time output from a [Gnimu](https://github.com/c20d-us/Gnimu) (nigh-mew) open-source GNSS+IMU telemetry device. Gnimu streams telemetry over BLE (Bluetooth Low Energy) using the publicly documented RaceBox data protocol, and I built this app to validate Gnimu functionality. It reads that protocol, so other devices that stream it may work too, but I've only tested it with Gnimu.
+A macOS/iOS app for monitoring real-time output from Gnimu Labs open-source telemetry devices over BLE (Bluetooth Low Energy). I built it to validate how they work. It reads two protocols:
+
+| Device | What it reports | Protocol |
+|---|---|---|
+| [Gnimu](https://github.com/c20d-us/Gnimu) (nigh-mew) | GNSS position and motion, IMU, battery | The publicly documented RaceBox data protocol or the [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol)|
+| [Gnimu-CAN](https://github.com/c20d-us/Gnimu-CAN) | Vehicle data read from the car, and supply voltage | The [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol) |
+
+Other devices that stream the RaceBox data protocol may work too, but I've only tested it with my own.
 
 > [!IMPORTANT]
 > **Unofficial project.** This is an independent, educational, and non-commercial implementation. It is **not affiliated with, endorsed by, or supported by RaceBox.** "RaceBox" and related marks belong to their respective owner, and are used here only to describe the protocol this app is compatible with. Use this code for learning and personal purposes only, and at your own risk. Do not use this code for any commercial or fraudulent purpose.
 
 ## What it does
 
-Gnimu Monitor opens on a device picker. It lists nearby devices that stream the RaceBox data protocol, each labelled with its protocol and a signal-strength indicator. Pick one and connect. A **Devices / Captures** switch at the top of the picker also gives access to the saved captures and their analysis reports (see [Capture and analysis](#capture-and-analysis)).
+Gnimu Monitor opens on a device picker. It lists nearby devices that speak either protocol, each labelled **RaceBox** or **Gnimu** and with a signal-strength indicator. Pick one and connect. A **Devices / Captures** switch at the top of the picker also gives access to the saved captures and their analysis reports (see [Capture and analysis](#capture-and-analysis)).
 
-Once connected, the screen is laid out for the space it has, and re-arranges as a window is resized or an iPad is rotated. Which panel you're on, and the map's zoom and style, carry across the change.
+Once connected, the screen shows what the device provides. A device with GNSS gets the map and the position panels. A device that reads a vehicle and has no position, such as Gnimu-CAN, gets the vehicle panel in the map's place. The screen is also laid out for the space it has, and re-arranges as a window is resized or an iPad is rotated. Which panel you're on, and the map's zoom and style, carry across the change.
 
-- **Wide (Mac, iPad landscape):** a live map on the left. On the right, a glance box above a switchable panel, with buttons below to choose between **Data**, **Fix Rate**, **Level** and **Capture**, plus **Device** when the connected device supports it.
-- **Stacked (iPad portrait, or a window too narrow for two columns):** the map across the top, then the glance box, the switchable panel and the same buttons below.
-- **Deck (iPhone, and small iPad windows):** the glance box stays at the top, above a row of swipeable pages: **Map**, **Data**, **Fix Rate**, **G-Force**, **Level** and **Capture**, plus **Device** when the connected device supports it. The G-Force meter exists only in this layout.
+| Layout | Arrangement | Panels for Gnimu | Panels for Gnimu-CAN |
+|---|---|---|---|
+| **Wide** (Mac, iPad landscape) | Main area on the left. On the right, a glance box above a switchable panel, with buttons below. | Map as the main area. **Data**, **Fix Rate**, **Level**, **Device**, **Capture** | Vehicle as the main area. **Stream**, **Device**, **Capture** |
+| **Stacked** (iPad portrait, or a window too narrow for two columns) | Main area across the top, then the glance box, the switchable panel and the same buttons. | As above | As above |
+| **Deck** (iPhone, and small iPad windows) | The glance box stays at the top, above a row of swipeable pages. | **Map**, **Data**, **Fix Rate**, **G-Force**, **Level**, **Device**, **Capture** | **Vehicle**, **Stream**, **Device**, **Capture** |
+
+A Gnimu running RaceBox-protocol firmware shows **Device** only if the firmware supports it (see [below](#device-configuration-and-commands)). The G-Force meter exists only in the deck.
 
 Disconnecting returns to the picker. On iPhone and iPad the screen stays awake while connected, and the connection is dropped when the app goes to the background.
 
 ### Glance box
 
-Ground speed in the middle, with battery level (and charging state), satellite count, GNSS fix status and [pDOP](https://en.wikipedia.org/wiki/Dilution_of_precision) around it, and the live fix rate along the bottom edge. Tap or click the speed to switch between MPH and KPH.
+- **With GNSS:** ground speed in the middle, with battery level (and charging state), satellite count, GNSS fix status and [pDOP](https://en.wikipedia.org/wiki/Dilution_of_precision) around it, and the live fix rate along the bottom edge.
+- **Vehicle only:** engine speed in the middle, with throttle, vehicle speed, gear and supply voltage around it, and the live frame rate along the bottom edge. A value the device says it never sends is left out. While the device is starting, waiting for the car or reporting a fault, that takes the place of the engine speed.
+
+Tap or click the speed to switch between MPH and KPH.
 
 ### Panels
 
 - **Map:** the device's position and heading on a standard or satellite map. Follow mode keeps it centred, and you can zoom in and out or pan away from the device.
-- **Data:** every field the device reports, grouped as Position (latitude, longitude, altitude, horizontal and vertical accuracy), Motion (ground speed, speed accuracy, heading, heading accuracy), IMU (lateral, longitudinal and vertical acceleration, roll, pitch and yaw rates) and Time (UTC date and time, GNSS time of week, time accuracy).
-- **Fix Rate:** the rate the device is actually producing fixes, worked out from the GNSS time-of-week stamp on each packet so Bluetooth delivery jitter doesn't hide a device problem. It shows the current rate against the device's nominal rate and whether it is holding it, missed and late fixes, running totals for the session, and two one-minute charts: fix rate (with dropouts marked) and satellite count.
+- **Vehicle:** the channels the device provides, grouped as Engine, Drivetrain, Chassis, Environment and Other Channels, followed by power. A channel without a current value shows a dash, and a notice appears while the device is starting, waiting for the car or reporting a fault. Tap or click a speed, temperature or pressure to change its unit. Which channels there are depends on the device and on what the car answers.
+- **Data:** the position and motion fields, grouped as Position (latitude, longitude, altitude, horizontal and vertical accuracy), Motion (ground speed, speed accuracy, heading, heading accuracy), IMU (lateral, longitudinal and vertical acceleration, roll, pitch and yaw rates) and Time (UTC date and time, GNSS time of week where the device reports it, time accuracy).
+- **Fix Rate:** the rate the device is actually producing fixes, worked out from the GNSS time stamp on each packet so Bluetooth delivery jitter doesn't hide a device problem. It shows the current rate against the device's nominal rate and whether it is holding it, missed and late fixes, running totals for the session, and two one-minute charts: fix rate (with dropouts marked) and satellite count.
+- **Stream** (Gnimu protocol): the frame rate by the device's own clock against its nominal rate; frames received, lost and repeated, device restarts and rejected notifications; delivery jitter; the device's state; and how often each vehicle channel's value changes.
 - **Level:** a bubble level for mounting the device, driven by the IMU, with pitch and roll readouts. The bubble turns green when the device is within half a degree of level.
 - **G-Force (iPhone):** a lateral and longitudinal g meter with the current magnitude.
 - **Capture:** record the stream, and see the result. See below.
-- **Device:** what the device was built with, and either three commands to send it or, on a device that speaks the Gnimu protocol, a diagnostics console. See below.
+- **Device:** what the device reports about itself. A Gnimu also takes [three commands](#device-configuration-and-commands); a Gnimu-protocol device may offer a [diagnostics console](#diagnostics-console).
 
 ## Device configuration and commands
 
-Newer Gnimu firmware lets a connected client read the device's configuration and send it commands (see the Gnimu [device commands documentation](https://github.com/c20d-us/Gnimu/blob/main/docs/device-commands.md)). When the connected device offers both, a **Device** panel appears. A RaceBox-protocol device without them shows no Device panel.
-
-A device that speaks the [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol), such as [Gnimu-CAN](https://github.com/c20d-us/Gnimu-CAN), always has a Device panel. It shows what the device reports about itself, read-only, and offers the [diagnostics console](#diagnostics-console) if the device has one. The rest of this section is about the RaceBox-protocol panel.
+This is the **Device** panel for a Gnimu running RaceBox-protocol firmware. Newer firmware lets a connected client read the device's configuration and send it commands (see the Gnimu [device commands documentation](https://github.com/c20d-us/Gnimu/blob/main/docs/device-commands.md)). When the connected device offers both, the panel appears. Without them there is none.
 
 - **Firmware:** the device ID, firmware version and revision, build time and target board.
 - **Configuration:** the settings the firmware was built with: GNSS constellations, dynamic mode, fix rate and minimum satellite elevation; IMU axis orientation and accelerometer and gyro smoothing; BLE protocol and transmit power; and, on battery boards, the cutoff, critical, warning and full voltages. These are fixed when the firmware is built, and the Monitor only reads them.
 - **Commands:** **Re-trim** (re-zero the IMU) runs as soon as you tap it. **Restart** and **Shut Down** each ask for confirmation first, because the connection drops while the device restarts and a shut down device has to be power-cycled or woken to come back. The device sends no reply, so Re-trim shows a brief "Sent" and the other two simply end the connection.
 
 All three commands are disabled while a capture is recording, since each would disturb it. The Device panel says so while they are disabled. The device requires no pairing, so any client in range can send these commands.
+
+## Gnimu-protocol devices
+
+A device that speaks the Gnimu protocol, such as Gnimu-CAN, always has a **Device** panel. It is read-only, and shows what the device reports about itself:
+
+- **Device:** product, manufacturer, model, serial number and hardware.
+- **Firmware:** version, build revision, build time and target board.
+- **Output:** the frame rate and which kinds of data the device provides, with any extra channels it defines.
+- **Configuration:** the device's settings, as it lists them.
 
 ## Diagnostics console
 
@@ -81,19 +104,19 @@ Console replies, including shared files, can contain the device's ID. Check them
 
 ## Capture and analysis
 
-The **Capture** panel records the packet stream from the connected device. Start and stop with the red button; while recording it shows the elapsed time, the packet count and the file size. The recording keeps each frame exactly as it arrived, with the time it arrived, plus a header describing the session, so a capture can be analyzed later or on another machine. The file format is documented in [docs/capture-format.md](docs/capture-format.md); captures made by earlier versions of the app can't be read and need recording again.
+The **Capture** panel records the packet or frame stream from the connected device. Start and stop with the red button; while recording it shows the elapsed time, the packet count and the file size. The recording keeps each frame exactly as it arrived, with the time it arrived, plus a header describing the session, so a capture can be analyzed later or on another machine. The file format is documented in [docs/capture-format.md](docs/capture-format.md); captures made by earlier versions of the app can't be read and need recording again.
 
 Captures are saved to iCloud Drive in a *Gnimu Monitor* folder when iCloud is available, and on the device (visible in the Files app on iPhone and iPad) when it isn't. The panel says where a capture went and why, if iCloud was unavailable. **Share Capture** sends the file anywhere else.
 
 When a capture is saved, the app analyzes it automatically and writes an HTML report next to it. The **Captures** list in the picker shows every capture with its size and whether it has a report. From there you can view, share or delete a capture, run or re-run its analysis, or stop one in progress.
 
-A report opens in the app and can be printed or saved as a PDF. It opens with a verdict (clean, mostly healthy, or problems found) and covers:
+A report opens in the app and can be printed or saved as a PDF. It opens with a verdict (clean, mostly healthy, or problems found) and covers the items below. For a Gnimu-protocol capture it counts frames and times them by the device's clock where a RaceBox report counts fixes and uses the GNSS time of week. A capture from a device without GNSS, such as Gnimu-CAN, leaves out the GNSS and track sections, and checks that need position or IMU data don't apply. The report checks the stream's health; it doesn't analyze the vehicle channels, though the capture holds them.
 
 - **Summary:** packets received against expected, error rate and missed fixes, the longest run with no missed or late fixes, nominal and mean rate, duration and interruptions.
-- **Fix cadence:** how steady the device's own fix timing was.
+- **Fix or frame cadence:** how steady the device's own timing was.
 - **Transport vs. device:** every packet carries the device's clock and the time it arrived, so each gap is attributed to the device not producing the fix or to a fix that was produced but delivered late. Arrival spacing and clock drift are charted.
 - **GNSS quality:** satellite count, pDOP and accuracy over the capture.
-- **Consistency checks:** pass, warn or fail results for the time-of-week sequence, frame integrity, agreement between the clock fields, reported speed against movement between positions, IMU readings at rest, field ranges, battery reporting and whether the capture is complete.
+- **Consistency checks:** pass, warn or fail results for the clock sequence (and the frame counter on the Gnimu protocol), frame integrity, agreement between the clock fields, reported speed against movement between positions, IMU readings at rest, field ranges, battery reporting and whether the capture is complete.
 - **Gaps:** each gap, listed.
 - **Track:** the shape of the recorded path, coloured by speed.
 - **Session:** the device, app and host the capture was recorded on, power and thermal state, and the capture file's details.
@@ -108,7 +131,7 @@ The Gnimu and Gnimu Labs names and logos are not covered by this license. See th
 
 - Xcode 26.5+
 - macOS 26.5+ or iOS 26.5+
-- A compatible BLE device (advertises the RaceBox data service)
+- A compatible BLE device: one that advertises the RaceBox data service or the Gnimu protocol service
 
 ## Building
 
