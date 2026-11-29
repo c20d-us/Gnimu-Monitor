@@ -1,11 +1,11 @@
-// Copied from Gnimu-protocol 53f5cd0 (spec v1) by scripts/update-gnimu-frame.sh.
+// Copied from Gnimu-protocol d899175 (spec v1) by scripts/update-gnimu-frame.sh.
 // Don't edit here: change the protocol repo and copy again.
 // Gnimu protocol - one telemetry frame for the Gnimu family
 // Copyright 2026 Chris Halstead
 // SPDX-License-Identifier: Apache-2.0
 
-// Reference decoder for the Gnimu frame, v1, in plain Swift with no platform
-// dependencies. The layout itself (offsets, types, scales) is in
+// Reference decoder for the Gnimu protocol frame, v1, in plain Swift with no
+// platform dependencies. The layout itself (offsets, types, scales) is in
 // LayoutV1.swift, which is generated from spec/frame-v1.json.
 //
 // Types are marked `nonisolated` so the files also work copied into an app that

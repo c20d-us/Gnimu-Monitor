@@ -26,8 +26,8 @@ nonisolated struct AnalysisSample {
     /// The frame counter (Gnimu protocol only).
     var sequence: UInt8?
     /// The device's stamp for the GNSS epoch the frame carries, in ms on the
-    /// same clock as `clockMs`. A Gnimu frame can repeat the previous frame's
-    /// solution, which shows up as an unchanged value.
+    /// same clock as `clockMs`. A Gnimu protocol frame can repeat the previous
+    /// frame's solution, which shows up as an unchanged value.
     var gnssEpochMs: UInt32?
 
     /// The device has a GNSS block in this frame (a receiver, whether or not it

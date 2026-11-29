@@ -44,7 +44,7 @@ nonisolated enum DeviceProtocol: String, CaseIterable {
         }
     }
 
-    /// The Gnimu frame characteristic (v1).
+    /// The Gnimu protocol frame characteristic (v1).
     static let gnimuFrameCharacteristicUUID = CBUUID(string: "0752D3C3-CEAF-462F-A944-BCC06C57284B")
     /// Readable once after connecting: what the device fills, and how it is set up.
     static let gnimuSchemaCharacteristicUUID = CBUUID(string: "1C9B3945-10EB-4FD0-A5A4-B9D80842380D")

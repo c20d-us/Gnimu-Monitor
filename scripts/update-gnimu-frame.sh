@@ -5,11 +5,11 @@
 
 # Usage: scripts/update-gnimu-frame.sh [path to the Gnimu-protocol checkout]
 #
-# Copies the Swift reference decoder for the Gnimu frame, and its test vectors,
-# out of the Gnimu-protocol repo into the app and its tests, stamping each copy
-# with the protocol revision it came from. Don't edit the copies by hand: change
-# the protocol repo, commit it, and run this again. Refuses to copy from a
-# checkout with uncommitted changes, so the stamp is always true.
+# Copies the Swift reference decoder for the Gnimu protocol frame, and its test
+# vectors, out of the Gnimu-protocol repo into the app and its tests, stamping
+# each copy with the protocol revision it came from. Don't edit the copies by
+# hand: change the protocol repo, commit it, and run this again. Refuses to copy
+# from a checkout with uncommitted changes, so the stamp is always true.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -36,4 +36,4 @@ tests="GnimuMonitor/Gnimu MonitorTests/GnimuFrame"
 copy "$protocol/swift/Sources/GnimuFrame/FrameV1.swift"  "$app/FrameV1.swift"
 copy "$protocol/swift/Sources/GnimuFrame/LayoutV1.swift" "$app/LayoutV1.swift"
 copy "$protocol/swift/Tests/GnimuFrameTests/VectorsV1.swift" "$tests/VectorsV1.swift"
-echo "Copied Gnimu frame decoder and vectors from Gnimu-protocol $rev."
+echo "Copied Gnimu protocol frame decoder and vectors from Gnimu-protocol $rev."

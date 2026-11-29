@@ -375,7 +375,7 @@ nonisolated extension CaptureAnalysis {
     var hasGnss: Bool { !gnss.numSV.isEmpty || !gnss.fixTypeCounts.isEmpty }
 
     /// What a unit of the cadence is called: a RaceBox packet is a fix; a
-    /// Gnimu frame is just a frame.
+    /// Gnimu protocol frame is just a frame.
     var unit: (singular: String, plural: String) {
         isGnimu ? ("frame", "frames") : ("fix", "fixes")
     }

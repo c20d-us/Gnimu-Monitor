@@ -211,8 +211,9 @@ nonisolated enum CaptureAnalyzer {
         var clockBackwards = 0, clockDuplicate = 0
         var firstClockViolation: Double?
         var clockViolationExample: String?
-        /// Gnimu frame counter: frames the counter says were lost, and steps
-        /// that aren't losses (repeats, or a jump back, as after a restart).
+        /// Gnimu protocol frame counter: frames the counter says were lost, and
+        /// steps that aren't losses (repeats, or a jump back, as after a
+        /// restart).
         var sequenceSamples = 0
         var sequenceLost = 0, sequenceOther = 0
         var firstSequenceProblem: Double?
@@ -393,10 +394,10 @@ nonisolated enum CaptureAnalyzer {
 
         /// Cadence is measured on the GNSS epoch where a frame has one: the
         /// receiver's own stamp (iTOW for RaceBox, the UTC timestamp for a Gnimu
-        /// device) steps by exactly one period per solution. A Gnimu frame's
-        /// device time is stamped as the frame is sent and wobbles by several
-        /// ms, so it only serves for a device with no GNSS. A frame repeating
-        /// the previous solution adds no interval.
+        /// device) steps by exactly one period per solution. A Gnimu protocol
+        /// frame's device time is stamped as the frame is sent and wobbles by
+        /// several ms, so it only serves for a device with no GNSS. A frame
+        /// repeating the previous solution adds no interval.
         private mutating func ingestCadence(t: Double, sample: AnalysisSample) {
             // A GNSS device with no resolved time yet (a cold start) has no
             // epoch, and its device time is the stamp that wobbles, so these
@@ -440,11 +441,11 @@ nonisolated enum CaptureAnalyzer {
                                           previousClock: ref.deviceClock, sample: sample))
         }
 
-        /// The Gnimu frame rate trace: frames over the last second of device
-        /// time. A Gnimu device stamps each frame as it sends it, so one frame
-        /// can go out a few ms late and the next on time; the rate from a single
-        /// interval then swings either side of the true rate. The histogram
-        /// still shows that timing spread.
+        /// The Gnimu protocol frame rate trace: frames over the last second of
+        /// device time. A Gnimu device stamps each frame as it sends it, so one
+        /// frame can go out a few ms late and the next on time; the rate from a
+        /// single interval then swings either side of the true rate. The
+        /// histogram still shows that timing spread.
         private mutating func addWindowedRate(t: Double, clockMs: UInt32) {
             rateWindow.append(clockMs)
             while rateWindow.count > 3, let first = rateWindow.first,
@@ -897,7 +898,7 @@ nonisolated enum CaptureAnalyzer {
                 id: "frame-integrity",
                 title: "Frame integrity",
                 detail: isGnimu
-                    ? "Every line must hold a complete 140-byte Gnimu frame of a spec version this app reads."
+                    ? "Every line must hold a complete 140-byte Gnimu protocol frame of a spec version this app reads."
                     : "Every line must hold a complete 88-byte frame with a valid RaceBox checksum.",
                 status: undecodableLines == 0 ? .pass : (undecodableLines > packets / 100 ? .fail : .warn),
                 failures: undecodableLines, samples: packets + undecodableLines,

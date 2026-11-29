@@ -2,10 +2,10 @@
 //  GnimuFrameBuilder.swift
 //  Gnimu MonitorTests
 //
-//  Test helper: builds Gnimu frames (v1) from field values, using the copied
-//  layout. The app only decodes; this exists so tests can make frames the
-//  vectors don't cover. Follows the spec's encoding: a value is multiplied by
-//  its field's scale, rounded half away from zero, and saturated to its type
+//  Test helper: builds Gnimu protocol frames (v1) from field values, using the
+//  copied layout. The app only decodes; this exists so tests can make frames
+//  the vectors don't cover. Follows the spec's encoding: a value is multiplied
+//  by its field's scale, rounded half away from zero, and saturated to its type
 //  (aux fields, with no fixed scale, take raw integers).
 //
 
