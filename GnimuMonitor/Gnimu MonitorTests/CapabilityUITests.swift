@@ -19,7 +19,7 @@ private func state(_ configure: (inout TelemetryUpdate) -> Void) -> TelemetrySta
     return s
 }
 
-private let header = DeviceHeader(deviceTimeMs: 1000, sequence: 1, stateRaw: 2, capabilities: 12)
+private let header = DeviceHeader(deviceTimeMs: 1000, sequence: 1, stateRaw: 2)
 
 // MARK: - Device profile
 
@@ -216,7 +216,7 @@ struct VehicleChannelTests {
 
     @Test func theTableCoversEveryVehicleFieldTheSpecDefines() {
         let specKeys = GnimuFrameV1.fields.filter { $0.block == .vehicle }.map(\.key)
-        #expect(specKeys.count == 29)
+        #expect(specKeys.count == 25)
         #expect(Set(VehicleChannel.all.map(\.key)) == Set(specKeys))
         #expect(VehicleChannel.all.count == specKeys.count)            // each once
     }
@@ -225,7 +225,6 @@ struct VehicleChannelTests {
         // Build a frame with each vehicle field set to a distinct value, decode it,
         // and check the channel reads that value back.
         var b = GnimuFrameBuilder()
-        b.capabilities = 4
         var expected: [String: Double] = [:]
         for (i, info) in GnimuFrameV1.fields.filter({ $0.block == .vehicle }).enumerated() {
             let field = GnimuFrameV1.Field(rawValue: GnimuFrameV1.fields.firstIndex { $0.key == info.key }!)!
@@ -233,7 +232,7 @@ struct VehicleChannelTests {
             b.set(field, value)
             expected[info.key] = value
         }
-        let vehicle = try #require(try GnimuFrameV1.Frame(b.build()).telemetryUpdate.vehicle)
+        let vehicle = try #require(try GnimuFrameV1.Frame(b.build()).telemetryUpdate(fill: gnimuFillAll).vehicle)
         for channel in VehicleChannel.all {
             #expect(channel.read(vehicle) == expected[channel.key], "\(channel.key)")
         }
@@ -251,7 +250,7 @@ struct VehicleChannelTests {
         let metric = DisplayUnits()
         let imperial = DisplayUnits(speed: .mph, temperature: .fahrenheit, pressure: .psi)
         func text(_ key: String, _ units: DisplayUnits) -> String {
-            VehicleChannel.all.first { $0.key == key }!.text(in: v, units: units, schema: nil)
+            VehicleChannel.all.first { $0.key == key }!.text(in: v, units: units)
         }
         #expect(text("engine_speed", metric) == "3250 rpm")
         #expect(text("coolant_temp", metric) == "100.0 °C")
@@ -263,19 +262,6 @@ struct VehicleChannelTests {
         #expect(text("brake_switch", metric) == "Pressed")
         #expect(text("clutch_switch", metric) == "Released")
         #expect(text("oil_temp", metric) == "—")                       // no value
-    }
-
-    @Test func auxChannelsGoByTheDevicesSchema() throws {
-        var v = VehicleBlock()
-        v.aux = [855, nil, nil, nil]
-        let schema = try #require(GnimuSchema.parse(Data(
-            #"{"v":1,"aux":{"aux_1":{"k":"Ethanol content","u":"%","s":10}}}"#.utf8)))
-        let aux1 = VehicleChannel.all.first { $0.key == "aux_1" }!
-        #expect(aux1.text(in: v, units: DisplayUnits(), schema: schema) == "85.5 %")
-        #expect(aux1.displayLabel(schema: schema) == "Ethanol content")
-        // Without the schema, raw and generic.
-        #expect(aux1.text(in: v, units: DisplayUnits(), schema: nil) == "855 (raw)")
-        #expect(aux1.displayLabel(schema: nil) == "Aux 1")
     }
 
     @Test func theSchemasFillMaskNamesTheChannelsTheDeviceProvides() throws {
@@ -314,36 +300,28 @@ struct VehicleGlanceCornerTests {
 
     @Test func withNoSchemaEveryCornerIsShown() {
         for corner in VehicleGlanceBox.Corner.allCases {
-            #expect(corner.isShown(vehicle: vehicle(), schema: nil))
-            #expect(corner.isShown(vehicle: nil, schema: nil))
+            #expect(corner.isShown(schema: nil))
         }
     }
 
     @Test func aDeviceThatReadsOnlyEngineSpeedAndThrottleShowsOnlyThrottle() throws {
         let s = try schema(fill: 3)                           // engine speed + throttle position
-        #expect(VehicleGlanceBox.Corner.throttle.isShown(vehicle: vehicle(), schema: s))
-        #expect(!VehicleGlanceBox.Corner.speed.isShown(vehicle: vehicle(), schema: s))
-        #expect(!VehicleGlanceBox.Corner.gear.isShown(vehicle: vehicle(), schema: s))
+        #expect(VehicleGlanceBox.Corner.throttle.isShown(schema: s))
+        #expect(!VehicleGlanceBox.Corner.speed.isShown(schema: s))
+        #expect(!VehicleGlanceBox.Corner.gear.isShown(schema: s))
     }
 
-    @Test func aChannelWithAValueIsShownWhateverTheSchemaSays() throws {
-        let s = try schema(fill: 3)
-        let v = vehicle { $0.gear = 3; $0.speedKmh = 50 }
-        #expect(VehicleGlanceBox.Corner.gear.isShown(vehicle: v, schema: s))
-        #expect(VehicleGlanceBox.Corner.speed.isShown(vehicle: v, schema: s))
-    }
-
-    @Test func aSchemaThatFillsSpeedAndGearShowsThemBeforeTheyHaveValues() throws {
+    @Test func aSchemaThatFillsSpeedAndGearShowsThem() throws {
         // vehicle_speed is bit 3 and gear bit 24 in the vehicle block.
         let s = try schema(fill: (1 << 3) | (1 << 24))
-        #expect(VehicleGlanceBox.Corner.speed.isShown(vehicle: vehicle(), schema: s))
-        #expect(VehicleGlanceBox.Corner.gear.isShown(vehicle: vehicle(), schema: s))
-        #expect(!VehicleGlanceBox.Corner.throttle.isShown(vehicle: vehicle(), schema: s))
+        #expect(VehicleGlanceBox.Corner.speed.isShown(schema: s))
+        #expect(VehicleGlanceBox.Corner.gear.isShown(schema: s))
+        #expect(!VehicleGlanceBox.Corner.throttle.isShown(schema: s))
     }
 
     @Test func aSchemaThatSaysNothingAboutTheVehicleShowsEveryCorner() throws {
         let s = try #require(GnimuSchema.parse(Data(#"{"v":1,"fill":{"power":1}}"#.utf8)))
-        #expect(VehicleGlanceBox.Corner.allCases.allSatisfy { $0.isShown(vehicle: vehicle(), schema: s) })
+        #expect(VehicleGlanceBox.Corner.allCases.allSatisfy { $0.isShown(schema: s) })
     }
 
     @Test func everyCornerKeyIsARealVehicleChannel() {

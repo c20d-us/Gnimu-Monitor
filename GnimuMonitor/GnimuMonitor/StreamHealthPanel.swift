@@ -63,7 +63,6 @@ struct StreamHealthPanel: View {
                     row("State", DeviceStateDisplay(raw: header.stateRaw).name)
                     row("Frame Sequence", "\(header.sequence)")
                     row("Device Time", String(format: "%.3f s", Double(header.deviceTimeMs) / 1000))
-                    row("Fills", Self.capabilityText(header.capabilities))
                 }
             }
 
@@ -99,25 +98,16 @@ struct StreamHealthPanel: View {
     }
 
     private func channelSection(_ vehicle: VehicleBlock) -> some View {
-        let filled = VehicleChannel.filledKeys(in: ble.gnimuSchema)
-        let channels = VehicleChannel.all.filter {
-            $0.read(vehicle) != nil || (filled?.contains($0.key) ?? false) || ble.channelRates[$0.key] != nil
-        }
+        let channels = VehicleChannel.all.filter { VehicleChannel.isShown($0.key, schema: ble.gnimuSchema) }
         return section("Vehicle Channels") {
             if channels.isEmpty {
                 row("No channels yet", "")
             }
             ForEach(channels, id: \.key) { channel in
-                row(channel.displayLabel(schema: ble.gnimuSchema),
+                row(channel.label,
                     String(format: "%.1f changes/s", ble.channelRates[channel.key] ?? 0))
             }
         }
-    }
-
-    static func capabilityText(_ bits: UInt8) -> String {
-        let names = [(1, "GNSS"), (2, "IMU"), (4, "Vehicle"), (8, "Power")]
-            .filter { bits & UInt8($0.0) != 0 }.map(\.1)
-        return names.isEmpty ? "Nothing" : names.joined(separator: ", ")
     }
 
     // MARK: Layout (the Data panel's)

@@ -20,7 +20,6 @@ private enum Sample {
         var b = GnimuFrameBuilder()
         b.deviceTimeMs = 1_000
         b.sequence = 0
-        b.capabilities = 12
         b.set(.engineSpeed, 900)
         b.set(.supplyVoltage, 12.4)
         return b.build()
@@ -28,19 +27,18 @@ private enum Sample {
 
     static func text(frames: Int = 3, header: String? = nil) -> String {
         var lines = [header ?? """
-        {"app":{"build":"1","name":"Gnimu Monitor","version":"1.2"},"capture":{"encoding":"base64","nominalHz":20,"protocol":"gnimu","streams":[{"characteristic":"0752D3C3-CEAF-462F-A944-BCC06C57284B","frameBytes":140,"name":"frame"}],"timeBase":"seconds since startedAt, monotonic","unit":"frame"},"device":{"identity":{"firmware":"0.1.0","manufacturer":"Gnimu Labs","model":"Gnimu-CAN","serial":"1958745094"},"info":{"build":{"rev":"9c1e4a7","target":"esp32c6","utc":"2026-11-10T18:22:05Z"},"cfg":{"can_bitrate":500000},"v":1},"name":"Gnimu-CAN 1958745094","peripheralId":"0A1B2C3D","schema":{"d":"Gnimu-CAN","fill":{"power":1,"vehicle":3},"r":20,"v":1}},"format":"gnimu-capture-jsonl","host":{"lowPowerMode":false,"model":"Mac14,2","platform":"macOS","systemVersion":"26","thermalState":"nominal"},"schema":2,"sessionId":"11111111-2222-3333-4444-555555555555","startedAt":"2026-11-15T18:00:00.000Z","timeZone":"UTC","type":"header"}
+        {"app":{"build":"1","name":"Gnimu Monitor","version":"1.2"},"capture":{"encoding":"base64","nominalHz":20,"protocol":"gnimu","streams":[{"characteristic":"0752D3C3-CEAF-462F-A944-BCC06C57284B","frameBytes":115,"name":"frame"}],"timeBase":"seconds since startedAt, monotonic","unit":"frame"},"device":{"identity":{"firmware":"0.1.0","manufacturer":"Gnimu Labs","model":"Gnimu-CAN","serial":"1958745094"},"info":{"build":{"rev":"9c1e4a7","target":"esp32c6","utc":"2026-11-10T18:22:05Z"},"cfg":{"can_bitrate":500000},"v":1},"name":"Gnimu-CAN 1958745094","peripheralId":"0A1B2C3D","schema":{"d":"Gnimu-CAN","fill":{"power":1,"vehicle":3},"r":20,"v":1}},"format":"gnimu-capture-jsonl","host":{"lowPowerMode":false,"model":"Mac14,2","platform":"macOS","systemVersion":"26","thermalState":"nominal"},"schema":2,"sessionId":"11111111-2222-3333-4444-555555555555","startedAt":"2026-11-15T18:00:00.000Z","timeZone":"UTC","type":"header"}
         """]
         for i in 0..<frames {
             var b = GnimuFrameBuilder()
             b.deviceTimeMs = Int32(1_000 + i * 50)
             b.sequence = UInt8(i)
-            b.capabilities = 12
-            b.set(.engineSpeed, 900)
+                b.set(.engineSpeed, 900)
             b.set(.supplyVoltage, 12.4)
             lines.append(CaptureLines.frame(t: Double(i) * 0.05, data: Data(b.build())))
         }
         lines.append("""
-        {"durationSeconds":0.15,"endedAt":"2026-11-15T18:00:00.150Z","meanHz":20,"packets":3,"rawBytes":420,"rejected":0,"sessionId":"11111111-2222-3333-4444-555555555555","streams":{"frame":{"packets":3,"rawBytes":420}},"type":"summary"}
+        {"durationSeconds":0.15,"endedAt":"2026-11-15T18:00:00.150Z","meanHz":20,"packets":3,"rawBytes":345,"rejected":0,"sessionId":"11111111-2222-3333-4444-555555555555","streams":{"frame":{"packets":3,"rawBytes":345}},"type":"summary"}
         """)
         return lines.joined(separator: "\n") + "\n"
     }
@@ -73,14 +71,14 @@ struct CaptureFormatTests {
         #expect(h.unit == "frame")
         #expect(h.protocolName == "gnimu")
         #expect(h.streams == [.init(name: "frame", characteristic: "0752D3C3-CEAF-462F-A944-BCC06C57284B",
-                                    frameBytes: 140)])
+                                    frameBytes: 115)])
         #expect(h.deviceName == "Gnimu-CAN 1958745094")
         #expect(h.identity.serial == "1958745094")
         #expect(h.identity.model == "Gnimu-CAN")
         #expect(GnimuSchema.parse(try #require(h.deviceSchemaJSON))?.product == "Gnimu-CAN")
         #expect(GnimuDeviceInfo.parse(try #require(h.deviceInfoJSON))?.build.revision == "9c1e4a7")
         #expect(frames.map(\.1) == ["frame", "frame", "frame"])
-        #expect(frames.allSatisfy { $0.2 == 140 })
+        #expect(frames.allSatisfy { $0.2 == 115 })
         #expect(trailer?.packets == 3)
     }
 
@@ -179,7 +177,7 @@ struct RecorderFileTests {
         let recorder = SessionRecorder()
         recorder.start(deviceName: "Quit test", peripheralID: nil, nominalHz: 20, deviceProtocol: .gnimu)
         try #require(recorder.isRecording)
-        recorder.record(frame: Data(repeating: 1, count: 140), stream: "frame")
+        recorder.record(frame: Data(repeating: 1, count: 115), stream: "frame")
 
         await withCheckedContinuation { continuation in
             recorder.whenIdle { continuation.resume() }
@@ -229,7 +227,7 @@ struct RecorderFileTests {
         let streams = try #require(capture["streams"] as? [[String: Any]])
         #expect(streams.first?["name"] as? String == "frame")
         #expect(streams.first?["characteristic"] as? String == DeviceProtocol.gnimuFrameCharacteristicUUID.uuidString)
-        #expect(streams.first?["frameBytes"] as? Int == 140)
+        #expect(streams.first?["frameBytes"] as? Int == 115)
 
         let device = try #require(r.header["device"] as? [String: Any])
         let identity = try #require(device["identity"] as? [String: String])
@@ -246,7 +244,7 @@ struct RecorderFileTests {
         #expect(r.summary["rejected"] as? Int == 3)
         let perStream = try #require(r.summary["streams"] as? [String: [String: Int]])
         #expect(perStream["frame"]?["packets"] == 2)
-        #expect(perStream["frame"]?["rawBytes"] == 280)
+        #expect(perStream["frame"]?["rawBytes"] == 230)
     }
 
     @Test func aDeviceThatHasReportedNothingYetLeavesItsFieldsOut() async throws {
@@ -271,7 +269,7 @@ struct RecorderFileTests {
         var count = 0
         try CaptureReader.read(url: capture.url, onHeader: { header = $0 },
                                onFrame: { _, stream, bytes in
-                                   if stream == "frame", bytes.count == 140 { count += 1 }
+                                   if stream == "frame", bytes.count == 115 { count += 1 }
                                },
                                onUndecodable: { Issue.record("undecodable line") }, onTrailer: { _ in })
         #expect(count == 5)

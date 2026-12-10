@@ -224,17 +224,17 @@ extension TelemetryState {
         v.longitudinalG = 0.02
         var state = TelemetryState()
         state.apply(TelemetryUpdate(
-            header: DeviceHeader(deviceTimeMs: 734_120, sequence: 201, stateRaw: 2, capabilities: 12),
+            header: DeviceHeader(deviceTimeMs: 734_120, sequence: 201, stateRaw: 2),
             vehicle: v,
             power: PowerBlock(supplyVolts: 13.82)), at: Date())
         return state
     }()
 
-    /// A Gnimu-CAN that is up but has no car answering: nothing valid but the supply.
+    /// A Gnimu-CAN that is up but has no car answering: nothing but the supply.
     static let demoCANWaiting: TelemetryState = {
         var state = TelemetryState()
         state.apply(TelemetryUpdate(
-            header: DeviceHeader(deviceTimeMs: 1_500, sequence: 0, stateRaw: 3, capabilities: 12),
+            header: DeviceHeader(deviceTimeMs: 1_500, sequence: 0, stateRaw: 3),
             vehicle: VehicleBlock(),
             power: PowerBlock(supplyVolts: 12.48)), at: Date())
         return state

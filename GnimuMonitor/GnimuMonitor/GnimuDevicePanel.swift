@@ -71,13 +71,6 @@ nonisolated struct GnimuDeviceSummary: Equatable, Sendable {
                 ("Frame Rate", schema.rateHz.map { String(format: "%g Hz", $0) }),
                 ("Provides", blocks.isEmpty ? nil : blocks.joined(separator: ", ")),
             ])
-
-            let aux = schema.aux.values.sorted { $0.key < $1.key }
-            if !aux.isEmpty {
-                sections.append(Section(title: "Other Channels", rows: aux.map {
-                    Row(label: $0.name, value: $0.unit.isEmpty ? "—" : $0.unit)
-                }))
-            }
         }
 
         if let settings = info?.settings, !settings.isEmpty {

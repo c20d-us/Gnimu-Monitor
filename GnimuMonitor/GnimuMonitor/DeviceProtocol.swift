@@ -24,7 +24,7 @@ nonisolated enum DeviceProtocol: String, CaseIterable {
     /// The RaceBox data protocol: 88-byte UBX-framed packets over the Nordic
     /// UART service. The raw value is what captures record as their protocol.
     case raceBox = "racebox"
-    /// The Gnimu protocol: one fixed 140-byte frame for every Gnimu device,
+    /// The Gnimu protocol: one fixed 115-byte frame for every Gnimu device,
     /// on its own service. See the Gnimu-protocol repository.
     case gnimu = "gnimu"
 
@@ -167,8 +167,9 @@ extension DeviceProtocol.Identification {
 nonisolated struct DecodedFrame {
     let raw: Data
     let update: TelemetryUpdate
-    /// A stamp for the GNSS epoch this frame carries, in ms: RaceBox's iTOW, or
-    /// the Gnimu receiver's UTC timestamp. The fix-rate tracker reads it.
+    /// A stamp for the GNSS epoch this frame carries, in ms: the receiver's
+    /// time of week (iTOW), which both protocols carry. The fix-rate tracker
+    /// reads it.
     let gnssEpochMs: UInt32?
 }
 
@@ -187,26 +188,35 @@ nonisolated protocol ProtocolSession {
     /// Notifications dropped as not being valid frames, this connection. Zero
     /// for a protocol that doesn't count them.
     var rejectedNotifications: Int { get }
+
+    /// Takes the device's Gnimu schema (or nil while it hasn't been read), for
+    /// a protocol whose frames need it to be read. Others ignore it.
+    mutating func use(_ schema: GnimuSchema?)
 }
 
 extension ProtocolSession {
     nonisolated var rejectedNotifications: Int { 0 }
+    nonisolated mutating func use(_ schema: GnimuSchema?) {}
 }
 
 /// The Gnimu protocol's session. Each notification on the frame characteristic
 /// is exactly one frame, so there is nothing to reassemble; one that isn't a
-/// valid frame (wrong length, or a spec version this build doesn't read) is
-/// dropped and counted.
+/// valid frame (the wrong length) is dropped and counted.
+///
+/// The frame doesn't say which fields the device fills; its schema does. Until
+/// the schema has been read, frames carry only their header.
 nonisolated struct GnimuFrameSession: ProtocolSession {
     /// Notifications dropped as not valid frames, this connection.
     private(set) var rejected = 0
+    /// The device's fill masks, from its schema.
+    private(set) var fill: GnimuFill = [:]
 
     mutating func receive(_ bytes: Data, from characteristic: CBUUID) -> [DecodedFrame] {
         guard characteristic == DeviceProtocol.gnimuFrameCharacteristicUUID else { return [] }
         do {
             let frame = try GnimuFrameV1.Frame(bytes)
-            return [DecodedFrame(raw: bytes, update: frame.telemetryUpdate,
-                                 gnssEpochMs: Self.epochMs(of: frame))]
+            return [DecodedFrame(raw: bytes, update: frame.telemetryUpdate(fill: fill),
+                                 gnssEpochMs: Self.epochMs(of: frame, fill: fill))]
         } catch {
             rejected += 1
             return []
@@ -215,18 +225,17 @@ nonisolated struct GnimuFrameSession: ProtocolSession {
 
     mutating func reset() { rejected = 0 }
 
+    mutating func use(_ schema: GnimuSchema?) { fill = schema?.fillMasks ?? [:] }
+
     var rejectedNotifications: Int { rejected }
 
-    /// The GNSS epoch this frame carries, as the receiver's own UTC timestamp
-    /// in ms (modulo 2^32, since only differences matter). The receiver steps
-    /// it by exactly one period per solution, which makes it as good a
-    /// cadence reference as RaceBox's iTOW, whereas the frame's device time is
-    /// stamped as it is sent and wobbles. Frames that repeat a solution share
-    /// the value. Nil when the frame has no GNSS block or no valid timestamp.
-    static func epochMs(of frame: GnimuFrameV1.Frame) -> UInt32? {
-        guard frame.capabilities.contains(.gnss),
-              let utc = frame.value(.utcTimestamp), utc.isFinite, utc >= 0 else { return nil }
-        return UInt32(truncatingIfNeeded: Int64(utc.rounded()))
+    /// The GNSS epoch this frame carries: the receiver's time of week, in ms.
+    /// The receiver steps it by exactly one period per solution, as RaceBox's
+    /// iTOW does, whereas the frame's device time is stamped as it is sent and
+    /// wobbles. Nil when the device doesn't provide the time of week or the
+    /// receiver's time isn't valid yet.
+    static func epochMs(of frame: GnimuFrameV1.Frame, fill: GnimuFill) -> UInt32? {
+        frame.value(.gnssTimeOfWeek, fill: fill) != nil ? frame.gnssTimeOfWeekMs : nil
     }
 }
 

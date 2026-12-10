@@ -25,9 +25,8 @@ nonisolated struct AnalysisSample {
     var clockMs: UInt32
     /// The frame counter (Gnimu protocol only).
     var sequence: UInt8?
-    /// The device's stamp for the GNSS epoch the frame carries, in ms on the
-    /// same clock as `clockMs`. A Gnimu protocol frame can repeat the previous
-    /// frame's solution, which shows up as an unchanged value.
+    /// The receiver's stamp for the GNSS epoch the frame carries: its time of
+    /// week (iTOW), in ms, for both protocols.
     var gnssEpochMs: UInt32?
 
     /// The device has a GNSS block in this frame (a receiver, whether or not it
@@ -56,14 +55,9 @@ nonisolated struct AnalysisSample {
     /// What is wrong with a field's range, if anything.
     var rangeProblem: String?
 
-    /// RaceBox: whether the packet's broken-out UTC clock agrees with its
-    /// iTOW, decided per packet. `nil` when the packet has no valid clock.
+    /// Whether the frame's UTC time agrees with its iTOW, decided per frame.
+    /// `nil` when the frame has no valid UTC time or iTOW.
     var clockFieldResult: ClockFieldResult?
-    /// Gnimu protocol: the GNSS UTC timestamp (ms since 1970) and how old the
-    /// solution is, which the analyzer checks for steadiness against the
-    /// device clock.
-    var utcMs: Double?
-    var epochAgeMs: Double?
 
     enum ClockFieldResult {
         case agrees
@@ -75,7 +69,7 @@ nonisolated struct AnalysisSample {
 
 nonisolated extension AnalysisSample {
     /// GPS-UTC offset, constant at 18 s since 2017.
-    private static let gpsUtcLeapSeconds = 18.0
+    static let gpsUtcLeapSeconds = 18.0
 
     init(_ packet: RaceBoxPacket) {
         self.init(clockMs: packet.iTOW)
@@ -139,41 +133,58 @@ nonisolated extension AnalysisSample {
 // MARK: - Gnimu protocol
 
 nonisolated extension AnalysisSample {
+    /// GPS time's epoch, 1980-01-06 00:00 UTC, in Unix ms.
+    private static let gpsEpochUnixMs = 315_964_800_000.0
+    private static let gpsWeekMs = 604_800_000.0
+    /// How far a frame's UTC timestamp may stray from the instant its iTOW
+    /// describes, in ms. Both come from the same solution, so they should agree
+    /// to within rounding; the margin leaves room for how a device builds its
+    /// UTC timestamp, while still catching a wrong leap-second count or week.
+    static let utcItowToleranceMs = 50.0
+
     /// The device time is read as unsigned: the protocol's counter wraps after
-    /// 2^31 ms, and the analyzer measures differences on it.
-    init(_ frame: GnimuFrameV1.Frame) {
+    /// 2^31 ms, and the analyzer measures differences on it. `fill` is the
+    /// capture's schema's fill masks; the frame itself doesn't say what the
+    /// device provides, and sends what it lacks as 0.
+    init(_ frame: GnimuFrameV1.Frame, fill: GnimuFill) {
         self.init(clockMs: UInt32(bitPattern: frame.deviceTimeMs))
         sequence = frame.sequence
+        func v(_ field: GnimuFrameV1.Field) -> Double? { frame.value(field, fill: fill) }
 
-        if frame.capabilities.contains(.gnss) {
+        if fill[.gnss] != nil {
             hasGnssBlock = true
-            let lat = frame.value(.latitude)
-            let lon = frame.value(.longitude)
-            hasFix = lat != nil && lon != nil
-            latitude = lat
-            longitude = lon
-            speedKmh = frame.value(.groundSpeed)
-            movingSpeedKmh = speedKmh
-            groundSpeedMs = speedKmh.map { $0 / 3.6 }
-            speedAccuracyMs = frame.value(.speedAccuracy).map { $0 / 3.6 }
-            numSV = frame.value(.satellites).map { Int($0.rounded()) }
-            pDOP = frame.value(.pdop)
-            hAcc = frame.value(.horizontalAccuracy)
-            vAcc = frame.value(.verticalAccuracy)
-            fixType = frame.value(.fixType).map { UInt8(max(0, min($0, 255))) }
-            utcMs = frame.value(.utcTimestamp)
+            hasFix = frame.gnssHasFix
+            if hasFix {
+                latitude = v(.latitude)
+                longitude = v(.longitude)
+                speedKmh = v(.groundSpeed)
+                movingSpeedKmh = speedKmh
+                groundSpeedMs = speedKmh.map { $0 / 3.6 }
+                speedAccuracyMs = v(.speedAccuracy).map { $0 / 3.6 }
+            }
+            numSV = v(.satellites).map { Int($0.rounded()) }
+            pDOP = v(.pdop)
+            hAcc = v(.horizontalAccuracy)
+            vAcc = v(.verticalAccuracy)
+            fixType = v(.fixType).map { UInt8(max(0, min($0, 255))) }
+            gnssEpochMs = GnimuFrameSession.epochMs(of: frame, fill: fill)
 
-            // The receiver's UTC timestamp is the epoch stamp: it steps by
-            // exactly one period per solution, as iTOW does.
-            gnssEpochMs = GnimuFrameSession.epochMs(of: frame)
-            // The age saturates at 65535, where it is only a lower bound.
-            if let age = frame.value(.gnssEpochAge), age < 65_535 { epochAgeMs = age }
+            // The UTC timestamp and the time of week describe the same instant.
+            if let utc = v(.utcTimestamp), utc != 0, let tow = gnssEpochMs {
+                let expected = (utc + Self.gpsUtcLeapSeconds * 1000 - Self.gpsEpochUnixMs)
+                    .truncatingRemainder(dividingBy: Self.gpsWeekMs)
+                var diff = abs(expected - Double(tow))
+                if diff > Self.gpsWeekMs / 2 { diff = Self.gpsWeekMs - diff }   // wrap at week start
+                clockFieldResult = diff > Self.utcItowToleranceMs
+                    ? .mismatch(String(format: "iTOW %u ms, UTC timestamp implies %.0f ms", tow, expected))
+                    : .agrees
+            }
 
-            if let lat, lat < -90 || lat > 90 {
+            if let lat = latitude, lat < -90 || lat > 90 {
                 rangeProblem = String(format: "latitude %.6f out of range", lat)
-            } else if let lon, lon < -180 || lon > 180 {
+            } else if let lon = longitude, lon < -180 || lon > 180 {
                 rangeProblem = String(format: "longitude %.6f out of range", lon)
-            } else if let heading = frame.value(.heading), heading < 0 || heading > 360 {
+            } else if hasFix, let heading = v(.heading), heading < 0 || heading > 360 {
                 rangeProblem = String(format: "heading %.2f° out of range", heading)
             } else if let pDOP, pDOP < 0 || pDOP > 100 {
                 rangeProblem = String(format: "pDOP %.2f out of range", pDOP)
@@ -182,21 +193,17 @@ nonisolated extension AnalysisSample {
             }
         }
 
-        if frame.capabilities.contains(.imu),
-           let x = frame.value(.accelX), let y = frame.value(.accelY), let z = frame.value(.accelZ) {
+        if let x = v(.accelX), let y = v(.accelY), let z = v(.accelZ) {
             accelG = (x, y, z)
-            if let rx = frame.value(.rollRate), let ry = frame.value(.pitchRate),
-               let rz = frame.value(.yawRate) {
+            if let rx = v(.rollRate), let ry = v(.pitchRate), let rz = v(.yawRate) {
                 gyroDps = (rx, ry, rz)
             }
         }
 
-        if frame.capabilities.contains(.power) {
-            batteryPercent = frame.value(.batteryCharge).map { Int($0.rounded()) }
-            isCharging = frame.value(.charging).map { $0 != 0 }
-            if rangeProblem == nil, let batteryPercent, batteryPercent > 100 {
-                rangeProblem = "battery \(batteryPercent)% out of range"
-            }
+        batteryPercent = v(.batteryCharge).map { Int($0.rounded()) }
+        isCharging = v(.charging).map { $0 != 0 }
+        if rangeProblem == nil, let batteryPercent, batteryPercent > 100 {
+            rangeProblem = "battery \(batteryPercent)% out of range"
         }
     }
 }

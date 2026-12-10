@@ -25,9 +25,11 @@ import Foundation
 // and IMU together updates both at once, and one that delivers them in
 // separate notifications updates each as it comes.
 //
-// A field is `nil` when the device says it has no valid value. A protocol that
-// has no per-field validity (RaceBox) always fills its fields; `GnssBlock.hasFix`
-// is what says whether the position can be trusted.
+// A field is `nil` when the protocol can tell it has no value. Neither protocol
+// has per-field validity: RaceBox always fills its fields, and the Gnimu
+// protocol sends a missing value as 0, so only GNSS fields the fix type or a
+// zero timestamp rules out are `nil` there. `GnssBlock.hasFix` is what says
+// whether the position can be trusted.
 
 // MARK: - Time
 
@@ -175,9 +177,6 @@ nonisolated struct VehicleBlock: Sendable, Equatable {
     var wheelSpeedRearRightKmh: Double?
     /// -1 reverse, 0 neutral, 1 and up forward.
     var gear: Int?
-    /// The device's own extra channels, as raw integers; the device's schema
-    /// says what each one is and how to scale it.
-    var aux: [Double?] = [nil, nil, nil, nil]
 }
 
 /// What the device says about itself in every frame, for protocols that have
@@ -189,8 +188,6 @@ nonisolated struct DeviceHeader: Sendable, Equatable {
     var sequence: UInt8
     /// Raw state byte: 0 unknown, 1 starting, 2 running, 3 waiting, 4 fault.
     var stateRaw: UInt8
-    /// Bits for the blocks the device fills: 1 GNSS, 2 IMU, 4 vehicle, 8 power.
-    var capabilities: UInt8
 }
 
 // MARK: - Updates and state

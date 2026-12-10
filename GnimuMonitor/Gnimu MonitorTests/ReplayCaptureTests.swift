@@ -116,12 +116,13 @@ struct GnimuReplayTests {
         #expect(capture.deviceProtocol == .gnimu)
         #expect(capture.deviceName == SyntheticGnimuCapture.deviceName)
         #expect(capture.frames.count == 600)
-        #expect(capture.frames.allSatisfy { $0.data.count == 140 })
+        #expect(capture.frames.allSatisfy { $0.data.count == 115 })
     }
 
     @Test func theDeviceWaitsThenPollsTheCar() throws {
         let capture = try load(SyntheticGnimuCapture())
         var session = capture.deviceProtocol.makeSession()
+        session.use(capture.schemaJSON.flatMap(GnimuSchema.parse))
         let characteristic = capture.deviceProtocol.notifyCharacteristicUUIDs[0]
         var states: [(t: Double, state: TelemetryState)] = []
         var state = TelemetryState()
@@ -133,10 +134,12 @@ struct GnimuReplayTests {
         }
         #expect(states.count == 600)
 
-        // Waiting: the device is up, the car isn't answering, only the supply is live.
+        // Waiting: the device is up, the car isn't answering, only the supply is
+        // live. The channels the schema fills read 0; the rest are nil.
         let waiting = try #require(states.first { $0.t >= 1 }).state
         #expect(waiting.header?.stateRaw == 3)
-        #expect(waiting.vehicle == VehicleBlock())
+        #expect(waiting.vehicle?.engineSpeedRpm == 0 && waiting.vehicle?.gear == 0)
+        #expect(waiting.vehicle?.oilTempC == nil)
         #expect(waiting.power?.supplyVolts == 12.4)
 
         // Polling at full throttle.

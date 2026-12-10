@@ -80,14 +80,9 @@ struct VehiclePanel: View {
 
     // MARK: Channels
 
-    /// The channels to list: everything the schema says the device provides, and
-    /// anything that holds a value right now (which covers a device whose schema
-    /// hasn't been read).
+    /// The channels to list: those the schema says the device provides.
     private func visibleChannels(in vehicle: VehicleBlock) -> [VehicleChannel] {
-        let filled = VehicleChannel.filledKeys(in: ble.gnimuSchema)
-        return VehicleChannel.all.filter { channel in
-            channel.read(vehicle) != nil || (filled?.contains(channel.key) ?? false)
-        }
+        VehicleChannel.all.filter { VehicleChannel.isShown($0.key, schema: ble.gnimuSchema) }
     }
 
     @ViewBuilder
@@ -104,8 +99,7 @@ struct VehiclePanel: View {
                 if !channels.isEmpty {
                     section(group.title) {
                         ForEach(channels, id: \.key) { channel in
-                            row(channel.displayLabel(schema: ble.gnimuSchema),
-                                channel.text(in: vehicle, units: units, schema: ble.gnimuSchema))
+                            row(channel.label, channel.text(in: vehicle, units: units))
                                 .contentShape(Rectangle())
                                 .onTapGesture { cycleUnit(for: channel.quantity) }
                         }

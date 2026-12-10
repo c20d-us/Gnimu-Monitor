@@ -19,24 +19,19 @@ struct GnimuSchemaTests {
     @Test func readsTheSpecsExample() throws {
         let schema = try #require(GnimuSchema.parse(data("""
             {"v":1,"d":"Gnimu-CAN","r":20,
-             "fill":{"vehicle":3,"power":1},
-             "aux":{"aux_1":{"k":"Ethanol content","u":"%","s":10}}}
+             "fill":{"vehicle":3,"power":1}}
             """)))
         #expect(schema.version == 1)
         #expect(schema.product == "Gnimu-CAN")
         #expect(schema.rateHz == 20)
         #expect(schema.fill == ["vehicle": 3, "power": 1])
-        let aux = try #require(schema.aux["aux_1"])
-        #expect(aux.name == "Ethanol content")
-        #expect(aux.unit == "%")
-        #expect(aux.scale == 10)
-        #expect(aux.value(fromRaw: 855) == 85.5)
+        #expect(schema.fillMasks == [.vehicle: 3, .power: 1])
     }
 
     @Test func aSchemaWithOnlyTheRequiredKeysParses() throws {
         let schema = try #require(GnimuSchema.parse(data(#"{"v":1}"#)))
         #expect(schema.product == nil && schema.rateHz == nil)
-        #expect(schema.fill.isEmpty && schema.aux.isEmpty)
+        #expect(schema.fill.isEmpty && schema.fillMasks.isEmpty)
     }
 
     @Test func unknownKeysAreIgnored() throws {
@@ -44,21 +39,11 @@ struct GnimuSchemaTests {
             #"{"v":1,"d":"X","r":10,"future":{"a":1},"fill":{"gnss":16383,"newblock":5}}"#)))
         #expect(schema.fill["gnss"] == 16383)
         #expect(schema.fill["newblock"] == 5)                  // kept, harmlessly
+        #expect(schema.fillMasks == [.gnss: 16383])
     }
 
     @Test func aFractionalRateIsKept() throws {
         #expect(try #require(GnimuSchema.parse(data(#"{"v":1,"r":12.5}"#))).rateHz == 12.5)
-    }
-
-    @Test func anAuxEntryWithoutAScaleDefaultsToOne() throws {
-        let schema = try #require(GnimuSchema.parse(data(#"{"v":1,"aux":{"aux_2":{"k":"Lambda"}}}"#)))
-        #expect(schema.aux["aux_2"]?.scale == 1)
-        #expect(schema.aux["aux_2"]?.unit == "")
-    }
-
-    @Test func anAuxEntryWithoutANameIsDropped() throws {
-        let schema = try #require(GnimuSchema.parse(data(#"{"v":1,"aux":{"aux_1":{"u":"%"}}}"#)))
-        #expect(schema.aux.isEmpty)
     }
 
     @Test(arguments: ["", "not json", "[]", #"{"d":"Gnimu-CAN"}"#, #"{"v":"1"}"#])
@@ -70,8 +55,8 @@ struct GnimuSchemaTests {
 struct GnimuDeviceInfoParsingTests {
 
     @Test func readsTheConsoleCommandsWhenListed() {
-        let listed = GnimuDeviceInfo.parse(data(#"{"v":1,"console":["D","E","V","P","n"]}"#))
-        #expect(listed?.consoleCommands == ["D", "E", "V", "P", "n"])
+        let listed = GnimuDeviceInfo.parse(data(#"{"v":1,"console":["D","E","E 10","V","P","20"]}"#))
+        #expect(listed?.consoleCommands == ["D", "E", "E 10", "V", "P", "20"])
         #expect(GnimuDeviceInfo.parse(data(#"{"v":1}"#))?.consoleCommands == nil)
     }
 

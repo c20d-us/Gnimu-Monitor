@@ -138,7 +138,9 @@ struct DeviceConsoleTests {
 
     @Test func theDevicesListDecidesTheButtons() {
         #expect(ConsoleSlot.buttons(for: nil) == [.report, .events, .version, .appSetup, .live])
-        #expect(ConsoleSlot.buttons(for: ["V", "D", "n", "Z"]) == [.report, .version, .live])
+        #expect(ConsoleSlot.buttons(for: ["V", "D", "20", "Z"]) == [.report, .version, .live])
+        #expect(ConsoleSlot.buttons(for: ["D", "E 10"]) == [.report])     // "E 10" isn't "E"
+        #expect(ConsoleSlot.buttons(for: ["D", "n"]) == [.report])        // the old draft's listing
         #expect(ConsoleSlot.buttons(for: ["D"]) == [.report])
     }
 

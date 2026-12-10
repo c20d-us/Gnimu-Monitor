@@ -55,7 +55,6 @@ struct SyntheticGnimuCapture {
             var b = GnimuFrameBuilder()
             b.deviceTimeMs = Int32(1_500 + Int(t * 1000))
             b.sequence = UInt8(i & 0xFF)
-            b.capabilities = 12                                   // vehicle + power
             if t < waitingSeconds {
                 b.state = 3                                       // waiting for the vehicle
                 b.set(.supplyVoltage, 12.4)
@@ -85,7 +84,7 @@ struct SyntheticGnimuCapture {
             "device": ["name": Self.deviceName, "peripheralId": "TEST-PERIPHERAL",
                        "identity": ["manufacturer": "Gnimu Labs", "model": "Gnimu-CAN", "serial": "0000000001",
                                     "firmware": "0.1.0", "hardware": "XIAO ESP32C6"],
-                       "schema": ["v": 1, "d": "Gnimu-CAN", "r": 20, "fill": ["vehicle": 3, "power": 1]],
+                       "schema": ["v": 1, "d": "Gnimu-CAN", "r": 20, "fill": ["vehicle": 16_777_307, "power": 1]],
                        "info": ["v": 1, "build": ["rev": "abc1234", "target": "esp32c6"], "cfg": ["can_bitrate": 500000]]],
             "app": ["name": "Gnimu Monitor", "version": "1.0", "build": "1"],
             "host": ["platform": "macOS", "systemVersion": "Test OS", "model": "TestMac",
@@ -97,7 +96,7 @@ struct SyntheticGnimuCapture {
     private func trailerLine(packets: Int, duration: Double) -> String {
         json(["type": "summary", "sessionId": "00000000-0000-0000-0000-000000000002",
               "endedAt": "2026-11-08T10:00:31.000Z", "durationSeconds": duration,
-              "packets": packets, "rawBytes": packets * 140,
+              "packets": packets, "rawBytes": packets * GnimuFrameV1.frameBytes,
               "meanHz": duration > 0 ? Double(packets) / duration : 0])
     }
 

@@ -41,18 +41,16 @@ struct VehicleGlanceBox: View {
             }
         }
 
-        /// True when the corner should be shown: the device has a value for it,
-        /// says in its schema that it provides it, or hasn't said (schema not
-        /// read yet), in which case it's shown rather than guessed away.
-        func isShown(vehicle: VehicleBlock?, schema: GnimuSchema?) -> Bool {
-            if let vehicle, let channel = VehicleChannel.all.first(where: { $0.key == key }),
-               channel.read(vehicle) != nil { return true }
-            guard let filled = VehicleChannel.filledKeys(in: schema) else { return true }
-            return filled.contains(key)
+        /// True when the corner should be shown: the device's schema says it
+        /// provides the field, or there's no schema to say (shown rather than
+        /// guessed away). A field the device doesn't provide reads 0, so its
+        /// value can't decide this.
+        func isShown(schema: GnimuSchema?) -> Bool {
+            VehicleChannel.isShown(key, schema: schema)
         }
     }
 
-    private func shows(_ corner: Corner) -> Bool { corner.isShown(vehicle: vehicle, schema: schema) }
+    private func shows(_ corner: Corner) -> Bool { corner.isShown(schema: schema) }
 
     private var vehicle: VehicleBlock? { telemetry?.vehicle }
     private var state: DeviceStateDisplay {

@@ -28,8 +28,10 @@ private struct GnssGnimuCapture {
     var positionWobbleM = 0.0
     /// The position never moves although the reported speed says it does.
     var freezePosition = false
-    /// Frames at the start with no resolved UTC, as on a cold start.
+    /// Frames at the start with no valid receiver time, as on a cold start.
     var coldStartFrames = 0
+    /// Added to every time of week, to make it disagree with the UTC timestamp.
+    var timeOfWeekErrorMs = 0.0
     var includeTrailer = true
 
     /// 0-4 s parked, then 10 m/s east.
@@ -42,7 +44,6 @@ private struct GnssGnimuCapture {
         var sequenceBase = 0
         var east = 0.0                      // metres east of the origin
         var lastSolutionT = -1.0
-        var solutionTimeMs = 0
         var solutionCount = -1
         var lastT = 0.0
         for i in 0..<count {
@@ -57,7 +58,6 @@ private struct GnssGnimuCapture {
                 if lastSolutionT >= 0 { east += Self.speedKmh(at: t) / 3.6 / gnssHz }
                 lastSolutionT = t
                 solutionCount += 1
-                solutionTimeMs = Int(t * 1000) + bootOffsetMs - 12   // arrived 12 ms before this frame
             }
             if dropped.contains(i) { continue }
 
@@ -65,7 +65,6 @@ private struct GnssGnimuCapture {
             let deviceTime = Int(t * 1000) + bootOffsetMs + (i % 10 == 9 ? sendSlipMs : 0)
             b.deviceTimeMs = Int32(deviceTime)
             b.sequence = UInt8(truncatingIfNeeded: i + sequenceBase)
-            b.capabilities = 1 | 2 | 8
             b.set(.latitude, 51.5)
             let wobble = (solutionCount % 2 == 0 ? 1.0 : -1.0) * positionWobbleM
             let along = freezePosition ? 0 : east
@@ -77,11 +76,14 @@ private struct GnssGnimuCapture {
             b.set(.horizontalAccuracy, 0.8)
             b.set(.verticalAccuracy, 1.2)
             b.set(.fixType, 3)
-            // The receiver steps its timestamp by exactly one period per solution.
+            // The receiver steps its time of week by exactly one period per
+            // solution, and its UTC timestamp describes the same instant.
             if i >= coldStartFrames {
-                b.set(.utcTimestamp, 1_780_000_000_000 + Double(solutionCount) * 1000 / gnssHz)
+                let utc = 1_780_000_000_000 + Double(solutionCount) * 1000 / gnssHz
+                b.set(.utcTimestamp, utc)
+                b.set(.gnssTimeOfWeek, (utc + 18_000 - 315_964_800_000).truncatingRemainder(dividingBy: 604_800_000)
+                                         + timeOfWeekErrorMs)
             }
-            b.set(.gnssEpochAge, Double(deviceTime - solutionTimeMs))
             b.set(.accelX, 0.01); b.set(.accelY, -0.02); b.set(.accelZ, 1.0)
             b.set(.rollRate, 0.1); b.set(.pitchRate, -0.1); b.set(.yawRate, 0.2)
             b.set(.batteryCharge, 87)
@@ -96,7 +98,8 @@ private struct GnssGnimuCapture {
     }
 
     private func header() -> String {
-        CaptureLines.headerText(for: .gnimu, nominalHz: frameHz, deviceName: "Gnimu 0000000002")
+        CaptureLines.headerText(for: .gnimu, nominalHz: frameHz, deviceName: "Gnimu 0000000002",
+                                fill: gnimuFillAll.filter { $0.key != .vehicle })
     }
 }
 
@@ -217,7 +220,7 @@ struct GnimuCaptureAnalyzerTests {
     }
 
     @Test func aColdStartIsCountedNotMeasured() throws {
-        // The first 40 frames have no resolved UTC and their device times
+        // The first 40 frames have no valid receiver time and their device times
         // wobble; they must not show up as late or out-of-sequence intervals.
         var capture = GnssGnimuCapture()
         capture.gnssHz = 20
@@ -233,7 +236,7 @@ struct GnimuCaptureAnalyzerTests {
         // The cold-start frames break nothing, so the run covers the capture.
         #expect(a.summary.longestCleanRun > 15)
         let html = String(decoding: try HTMLReportRenderer().render(a), as: UTF8.self)
-        #expect(html.contains("before the receiver had resolved UTC"))
+        #expect(html.contains("before the receiver had a valid time"))
     }
 
     @Test func aDeviceWithNoUtcAtAllHasNoCadenceToMeasure() throws {
@@ -245,15 +248,34 @@ struct GnimuCaptureAnalyzerTests {
         #expect(a.summary.nominalHz == nil)
     }
 
-    @Test func aRestartIsFlaggedWithoutBreakingTheUtcCheck() throws {
+    @Test func aTimeOfWeekThatDisagreesWithUtcFailsTheClockCheck() throws {
+        var capture = GnssGnimuCapture()
+        capture.timeOfWeekErrorMs = 1_000                // as if the leap seconds were miscounted
+        let a = try analyze(capture.data())
+        let c = try #require(check(a, "clock-fields"))
+        #expect(c.status == .fail)
+        #expect(c.failures == c.samples)
+        #expect(c.example?.contains("iTOW") == true)
+    }
+
+    @Test func aBlockTheSchemaDoesntFillIsIgnored() throws {
+        // The same frames, but the schema says the device has no GNSS: the
+        // zeros it would send there mean nothing.
+        let data = String(decoding: GnssGnimuCapture().data(), as: UTF8.self)
+        var lines = data.split(separator: "\n").map(String.init)
+        lines[0] = CaptureLines.headerText(for: .gnimu, nominalHz: 20, fill: [.imu: 0b111111, .power: 0b111])
+        let a = try analyze(Data((lines.joined(separator: "\n") + "\n").utf8))
+        #expect(!a.hasGnss)
+        #expect(a.summary.nominalHz == 20)
+    }
+
+    @Test func aRestartIsFlaggedWithoutBreakingTheClockCheck() throws {
         var capture = GnssGnimuCapture()
         capture.restartAt = 200
         let a = try analyze(capture.data())
         let clock = try #require(check(a, "clock-monotonic"))
         #expect(clock.status == .fail)
         #expect(clock.failures == 1)
-        // The reference offset starts over, so one restart isn't a run of
-        // mismatches.
         #expect(check(a, "clock-fields")?.failures == 0)
     }
 
@@ -294,7 +316,6 @@ struct GnimuReportTests {
         #expect(html.contains("Frames received"))
         #expect(html.contains("Device time sequence"))
         #expect(!html.contains("GNSS quality"))
-        #expect(!html.contains("iTOW"))
     }
 
     @Test func theMarkdownReportOfACanCaptureSkipsGnss() throws {
@@ -307,7 +328,7 @@ struct GnimuReportTests {
         let html = String(decoding: try HTMLReportRenderer().render(try analyze(GnssGnimuCapture().data())),
                           as: UTF8.self)
         #expect(html.contains("GNSS quality"))
-        #expect(!html.contains("iTOW"))
+        #expect(html.contains("Clock field agreement"))     // iTOW against UTC, as for RaceBox
     }
 }
 
@@ -316,13 +337,12 @@ struct GnimuRateTraceTests {
         // Every tenth frame goes out 10 ms late and the next 10 ms early, the
         // device's stamp following the send. Intervals of 60 and 40 ms would
         // plot as 17 and 25 Hz; over a second the rate is 20.
-        var lines = [CaptureLines.headerText(for: .gnimu)]
+        var lines = [CaptureLines.headerText(for: .gnimu, fill: [.power: 1])]
         for i in 0..<400 {
             var b = GnimuFrameBuilder()
             // Frame i is stamped at 50 ms × i, except frame 9 mod 10 is 10 ms late.
             b.deviceTimeMs = Int32(1000 + i * 50 + (i % 10 == 9 ? 10 : 0))
             b.sequence = UInt8(truncatingIfNeeded: i)
-            b.capabilities = 8
             b.set(.supplyVoltage, 12.5)
             lines.append(CaptureLines.frame(t: Double(i) * 0.05, data: Data(b.build())))
         }

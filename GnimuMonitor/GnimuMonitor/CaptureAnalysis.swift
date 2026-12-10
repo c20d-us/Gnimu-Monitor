@@ -265,8 +265,8 @@ nonisolated struct CaptureAnalysis: Sendable {
     /// Tier 1: the headline numbers.
     struct Summary: Sendable {
         let packetsReceived: Int
-        /// Frames from a Gnimu GNSS device sent before the receiver had
-        /// resolved UTC, so they have no epoch and are left out of the
+        /// Frames from a Gnimu GNSS device sent before the receiver had a
+        /// valid time (no iTOW), so they have no epoch and are left out of the
         /// cadence figures. Always 0 for RaceBox and for a device without GNSS.
         let framesWithoutEpoch: Int
         let undecodableLines: Int

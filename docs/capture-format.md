@@ -50,7 +50,7 @@ content as the sample capture below.
     "protocol": "gnimu",
     "unit": "frame",
     "streams": [
-      { "name": "frame", "characteristic": "0752D3C3-CEAF-462F-A944-BCC06C57284B", "frameBytes": 140 }
+      { "name": "frame", "characteristic": "0752D3C3-CEAF-462F-A944-BCC06C57284B", "frameBytes": 115 }
     ],
     "encoding": "base64",
     "timeBase": "seconds since startedAt, monotonic",
@@ -73,7 +73,9 @@ content as the sample capture below.
   - `identity` is the standard Device Information Service.
   - `schema` and `info` are the Gnimu protocol's Schema and Device info
     characteristics, exactly as the device sent them. With them a capture can be
-    replayed with its channel names and settings, without the device.
+    replayed with its channel names and settings, without the device. A Gnimu
+    capture needs `schema` to be read at all: the frame sends a field the device
+    doesn't provide as 0, and only the schema's fill masks say which those are.
 - **`device.peripheralId`** identifies the device within one install of the app on
   one phone or Mac. It is not a serial number.
 - **`capture.nominalHz`**: the frame rate the device said it uses, when it says.
@@ -126,12 +128,12 @@ recorded it. Check before sharing a capture publicly.
 
 A three-frame capture for a Gnimu-CAN device. The header and summary lines are
 exactly what the unit tests read, so they stay correct. The frame bytes are
-shortened here; a real line holds the whole 140-byte frame in base64.
+shortened here; a real line holds the whole 115-byte frame in base64.
 
 ```
-{"app":{"build":"1","name":"Gnimu Monitor","version":"1.2"},"capture":{"encoding":"base64","nominalHz":20,"protocol":"gnimu","streams":[{"characteristic":"0752D3C3-CEAF-462F-A944-BCC06C57284B","frameBytes":140,"name":"frame"}],"timeBase":"seconds since startedAt, monotonic","unit":"frame"},"device":{"identity":{"firmware":"0.1.0","manufacturer":"Gnimu","model":"Gnimu-CAN","serial":"1958745094"},"info":{"build":{"rev":"9c1e4a7","target":"esp32c6","utc":"2026-11-10T18:22:05Z"},"cfg":{"can_bitrate":500000},"v":1},"name":"Gnimu-CAN 1958745094","peripheralId":"0A1B2C3D","schema":{"d":"Gnimu-CAN","fill":{"power":1,"vehicle":3},"r":20,"v":1}},"format":"gnimu-capture-jsonl","host":{"lowPowerMode":false,"model":"Mac14,2","platform":"macOS","systemVersion":"26","thermalState":"nominal"},"schema":2,"sessionId":"11111111-2222-3333-4444-555555555555","startedAt":"2026-11-15T18:00:00.000Z","timeZone":"UTC","type":"header"}
-{"t":0.0000,"c":"frame","d":"6AMAAAAADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA…"}
+{"app":{"build":"1","name":"Gnimu Monitor","version":"1.2"},"capture":{"encoding":"base64","nominalHz":20,"protocol":"gnimu","streams":[{"characteristic":"0752D3C3-CEAF-462F-A944-BCC06C57284B","frameBytes":115,"name":"frame"}],"timeBase":"seconds since startedAt, monotonic","unit":"frame"},"device":{"identity":{"firmware":"0.1.0","manufacturer":"Gnimu Labs","model":"Gnimu-CAN","serial":"1958745094"},"info":{"build":{"rev":"9c1e4a7","target":"esp32c6","utc":"2026-11-10T18:22:05Z"},"cfg":{"can_bitrate":500000},"v":1},"name":"Gnimu-CAN 1958745094","peripheralId":"0A1B2C3D","schema":{"d":"Gnimu-CAN","fill":{"power":1,"vehicle":3},"r":20,"v":1}},"format":"gnimu-capture-jsonl","host":{"lowPowerMode":false,"model":"Mac14,2","platform":"macOS","systemVersion":"26","thermalState":"nominal"},"schema":2,"sessionId":"11111111-2222-3333-4444-555555555555","startedAt":"2026-11-15T18:00:00.000Z","timeZone":"UTC","type":"header"}
+{"t":0.0000,"c":"frame","d":"6AMAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA…"}
 {"t":0.0500,"c":"frame","d":"…"}
 {"t":0.1000,"c":"frame","d":"…"}
-{"durationSeconds":0.15,"endedAt":"2026-11-15T18:00:00.150Z","meanHz":20,"packets":3,"rawBytes":420,"rejected":0,"sessionId":"11111111-2222-3333-4444-555555555555","streams":{"frame":{"packets":3,"rawBytes":420}},"type":"summary"}
+{"durationSeconds":0.15,"endedAt":"2026-11-15T18:00:00.150Z","meanHz":20,"packets":3,"rawBytes":345,"rejected":0,"sessionId":"11111111-2222-3333-4444-555555555555","streams":{"frame":{"packets":3,"rawBytes":345}},"type":"summary"}
 ```

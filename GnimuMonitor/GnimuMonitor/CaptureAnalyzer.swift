@@ -50,11 +50,6 @@ nonisolated enum CaptureAnalyzer {
     /// Below this ground speed the device is treated as stationary, which is
     /// what makes the IMU-at-rest checks meaningful.
     private static let stationarySpeedMs = 0.5
-    /// How far the Gnimu UTC timestamp may stray from the device clock's
-    /// advance, in ms. The timestamp is the receiver's and the clock is the
-    /// device's; the receiver's output delay varies by tens of ms.
-    private static let utcOffsetToleranceMs = 500.0
-
     /// How long a stretch the speed check compares over, in ms of GNSS epoch time.
     private static let speedWindowMs = 1000.0
 
@@ -139,6 +134,9 @@ nonisolated enum CaptureAnalyzer {
     private struct State {
         var header = CaptureHeader()
         var isGnimu = false
+        /// What a Gnimu device fills, from the schema in the capture's header;
+        /// the frames themselves don't say.
+        var fill: GnimuFill = [:]
         var trailer: CaptureTrailer?
         var fileSize = 0
         var undecodableLines = 0
@@ -218,9 +216,6 @@ nonisolated enum CaptureAnalyzer {
         var sequenceLost = 0, sequenceOther = 0
         var firstSequenceProblem: Double?
         var sequenceExample: String?
-        /// UTC timestamp minus the solution's device-clock time, taken from
-        /// the first frame that has both; later frames should keep to it.
-        var utcOffsetReferenceMs: Double?
         /// The last frame that carried a new GNSS epoch, for the distance and
         /// speed checks.
         var previousEpoch: AnalysisSample?
@@ -273,6 +268,7 @@ nonisolated enum CaptureAnalyzer {
         mutating func configure(for header: CaptureHeader) {
             self.header = header
             isGnimu = header.protocolName == DeviceProtocol.gnimu.rawValue
+            fill = header.deviceSchemaJSON.flatMap(GnimuSchema.parse)?.fillMasks ?? [:]
             standardPeriods = isGnimu ? CaptureAnalyzer.gnimuPeriodsMs
                                       : CaptureAnalyzer.raceBoxPeriodsMs
         }
@@ -282,7 +278,7 @@ nonisolated enum CaptureAnalyzer {
         func sample(from bytes: Data) -> AnalysisSample? {
             if isGnimu {
                 guard let frame = try? GnimuFrameV1.Frame(bytes) else { return nil }
-                return AnalysisSample(frame)
+                return AnalysisSample(frame, fill: fill)
             }
             guard let packet = RaceBoxPacket.parse(from: bytes) else { return nil }
             return AnalysisSample(packet)
@@ -393,14 +389,13 @@ nonisolated enum CaptureAnalyzer {
         }
 
         /// Cadence is measured on the GNSS epoch where a frame has one: the
-        /// receiver's own stamp (iTOW for RaceBox, the UTC timestamp for a Gnimu
-        /// device) steps by exactly one period per solution. A Gnimu protocol
+        /// receiver's iTOW steps by exactly one period per solution. A Gnimu protocol
         /// frame's device time is stamped as the frame is sent and wobbles by
         /// several ms, so it only serves for a device with no GNSS. A frame
         /// repeating the previous solution adds no interval.
         private mutating func ingestCadence(t: Double, sample: AnalysisSample) {
-            // A GNSS device with no resolved time yet (a cold start) has no
-            // epoch, and its device time is the stamp that wobbles, so these
+            // A GNSS device whose receiver has no valid time yet (a cold
+            // start) has no epoch, and its device time is the stamp that wobbles, so these
             // frames take no part in the cadence. They are counted instead.
             if isGnimu && sample.hasGnssBlock && sample.gnssEpochMs == nil {
                 framesWithoutEpoch += 1
@@ -594,9 +589,6 @@ nonisolated enum CaptureAnalyzer {
                 let delta = Double(sample.clockMs) - Double(previous.clockMs)
                 if delta < 0 {
                     clockBackwards += 1
-                    // A restart resets the device clock, so what the UTC
-                    // timestamp is measured against starts over.
-                    utcOffsetReferenceMs = nil
                     if firstClockViolation == nil {
                         firstClockViolation = t
                         clockViolationExample =
@@ -642,25 +634,6 @@ nonisolated enum CaptureAnalyzer {
                         firstClockMismatch = t
                         clockMismatchExample = example
                     }
-                }
-            } else if let utc = sample.utcMs, let age = sample.epochAgeMs {
-                // The UTC timestamp is when the solution was computed, so it
-                // advances with the device clock: its offset from the solution's
-                // device time stays put.
-                let offset = utc - (Double(sample.clockMs) - age)
-                if let reference = utcOffsetReferenceMs {
-                    clockFieldSamples += 1
-                    if abs(offset - reference) > CaptureAnalyzer.utcOffsetToleranceMs {
-                        clockFieldMismatches += 1
-                        if firstClockMismatch == nil {
-                            firstClockMismatch = t
-                            clockMismatchExample = String(
-                                format: "UTC and device time drifted apart by %.0f ms",
-                                offset - reference)
-                        }
-                    }
-                } else {
-                    utcOffsetReferenceMs = offset
                 }
             }
 
@@ -898,7 +871,7 @@ nonisolated enum CaptureAnalyzer {
                 id: "frame-integrity",
                 title: "Frame integrity",
                 detail: isGnimu
-                    ? "Every line must hold a complete 140-byte Gnimu protocol frame of a spec version this app reads."
+                    ? "Every line must hold a complete \(GnimuFrameV1.frameBytes)-byte Gnimu protocol frame."
                     : "Every line must hold a complete 88-byte frame with a valid RaceBox checksum.",
                 status: undecodableLines == 0 ? .pass : (undecodableLines > packets / 100 ? .fail : .warn),
                 failures: undecodableLines, samples: packets + undecodableLines,
@@ -906,9 +879,9 @@ nonisolated enum CaptureAnalyzer {
 
             checks.append(ConsistencyCheck(
                 id: "clock-fields",
-                title: isGnimu ? "UTC against device time" : "Clock field agreement",
+                title: "Clock field agreement",
                 detail: isGnimu
-                    ? "The GNSS UTC timestamp must advance in step with the device clock; a steady offset between them, to within half a second, means both are sound."
+                    ? "The frame's UTC timestamp must match the instant its own iTOW describes, to within \(Int(AnalysisSample.utcItowToleranceMs)) ms, allowing for the 18-second GPS-UTC offset."
                     : "The packet's broken-out UTC clock must match the instant its own iTOW describes, allowing for the 18-second GPS-UTC offset.",
                 status: clockFieldSamples == 0 ? .notApplicable
                     : (clockFieldMismatches == 0 ? .pass

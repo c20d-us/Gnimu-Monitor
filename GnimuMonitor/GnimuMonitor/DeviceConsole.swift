@@ -47,15 +47,20 @@ nonisolated enum ConsoleSlot: String, CaseIterable, Identifiable {
         }
     }
 
-    /// How the device lists the slot's command in its Device info.
-    private var listing: String? { self == .live ? "n" : command }
+    /// Whether a device that lists `commands` in its Device info accepts the
+    /// slot's command. Live status is listed as a number, such as `"20"`.
+    private func isListed(in commands: [String]) -> Bool {
+        if self == .live { return commands.contains { ConsoleCommandText.liveCount(of: $0) != nil } }
+        guard let command else { return false }
+        return commands.contains(command)
+    }
 
     /// The buttons for a device that lists `commands` as its Console commands.
     /// A device that lists none is offered them all.
     static func buttons(for commands: [String]?) -> [ConsoleSlot] {
         allCases.filter { slot in
-            guard let listing = slot.listing else { return false }
-            return commands?.contains(listing) ?? true
+            guard slot != .custom else { return false }
+            return commands.map { slot.isListed(in: $0) } ?? true
         }
     }
 

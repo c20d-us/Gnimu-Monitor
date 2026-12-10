@@ -18,7 +18,7 @@ import Foundation
 
 /// How a Gnimu-protocol device's state is put to the person looking at it. The
 /// state describes the device, not its data: Running says the device is doing
-/// its job, and whether a field holds a value is for the valid masks.
+/// its job, and whether a field holds a value is for the fields themselves.
 nonisolated enum DeviceStateDisplay: Equatable, Sendable {
     case unknown, starting, running, waiting, fault
 

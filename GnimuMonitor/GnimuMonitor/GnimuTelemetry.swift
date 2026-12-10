@@ -19,50 +19,52 @@ import Foundation
 extension GnimuFrameV1.Frame {
     /// This frame in the protocol-neutral form the panels read.
     ///
-    /// A block is present when the device's capabilities say it fills it, even
-    /// if none of its fields are valid yet (a GNSS device without a fix still
-    /// has a GNSS block). Within a block, a field whose valid bit is clear is
-    /// `nil`. Values are already metric in the units the model uses; the
-    /// protocol's speeds are km/h.
-    nonisolated var telemetryUpdate: TelemetryUpdate {
-        func v(_ field: GnimuFrameV1.Field) -> Double? { value(field) }
-        func i(_ field: GnimuFrameV1.Field) -> Int? { value(field).map { Int($0.rounded()) } }
-        func flag(_ field: GnimuFrameV1.Field) -> Bool? { value(field).map { $0 != 0 } }
+    /// The frame has no validity flags: a value the device doesn't have is 0.
+    /// So the device's schema decides what's there: a block is present when
+    /// `fill` has a mask for it, and a field whose fill bit is clear is `nil`.
+    /// Within the GNSS block the fix type and the zero timestamps say which of
+    /// the rest are real, as the spec lays out. A field the device provides but
+    /// is missing right now reads 0, as the spec has it. Values are already in
+    /// the model's units; the protocol's speeds are km/h.
+    nonisolated func telemetryUpdate(fill: GnimuFill) -> TelemetryUpdate {
+        func v(_ field: GnimuFrameV1.Field) -> Double? { value(field, fill: fill) }
+        func i(_ field: GnimuFrameV1.Field) -> Int? { v(field).map { Int($0.rounded()) } }
+        func flag(_ field: GnimuFrameV1.Field) -> Bool? { v(field).map { $0 != 0 } }
 
         var update = TelemetryUpdate(
-            header: DeviceHeader(deviceTimeMs: deviceTimeMs, sequence: sequence,
-                                 stateRaw: stateRaw, capabilities: capabilities.rawValue))
+            header: DeviceHeader(deviceTimeMs: deviceTimeMs, sequence: sequence, stateRaw: stateRaw))
 
-        if capabilities.contains(.gnss) {
-            let utc = v(.utcTimestamp).flatMap(UTCInstant.init(unixMilliseconds:))
+        if fill[.gnss] != nil {
+            let fix = gnssHasFix
+            func positional(_ field: GnimuFrameV1.Field) -> Double? { fix ? v(field) : nil }
+            let utc = v(.utcTimestamp).flatMap { $0 != 0 ? UTCInstant(unixMilliseconds: $0) : nil }
             update.gnss = GnssBlock(
-                // Latitude and longitude are valid only with a usable fix.
-                hasFix: isValid(.latitude) && isValid(.longitude),
-                fixType: v(.fixType).map { UInt8($0) },
+                hasFix: fix,
+                fixType: i(.fixType).map { UInt8(max(0, min($0, 255))) },
                 satellites: i(.satellites),
-                latitude: v(.latitude),
-                longitude: v(.longitude),
-                altitudeMSL: v(.altitudeMsl),
-                speedKmh: v(.groundSpeed),
-                speedAccuracyKmh: v(.speedAccuracy),
-                headingDeg: v(.heading),
+                latitude: positional(.latitude),
+                longitude: positional(.longitude),
+                altitudeMSL: positional(.altitudeMsl),
+                speedKmh: positional(.groundSpeed),
+                speedAccuracyKmh: positional(.speedAccuracy),
+                headingDeg: positional(.heading),
                 headingAccuracyDeg: nil,      // the protocol has no heading accuracy
                 horizontalAccuracy: v(.horizontalAccuracy),
                 verticalAccuracy: v(.verticalAccuracy),
                 pdop: v(.pdop),
                 date: utc?.date,
                 time: utc?.time,
-                timeAccuracyNs: v(.timeAccuracy).map { UInt32($0) },
-                timeOfWeekMs: nil)            // nor GNSS time of week
+                timeAccuracyNs: utc != nil ? v(.timeAccuracy).map { UInt32($0) } : nil,
+                timeOfWeekMs: v(.gnssTimeOfWeek) != nil ? gnssTimeOfWeekMs : nil)
         }
 
-        if capabilities.contains(.imu) {
+        if fill[.imu] != nil {
             update.imu = ImuBlock(
                 longitudinalG: v(.accelX), lateralG: v(.accelY), verticalG: v(.accelZ),
                 rollRate: v(.rollRate), pitchRate: v(.pitchRate), yawRate: v(.yawRate))
         }
 
-        if capabilities.contains(.vehicle) {
+        if fill[.vehicle] != nil {
             update.vehicle = VehicleBlock(
                 engineSpeedRpm: v(.engineSpeed),
                 throttlePercent: v(.throttlePosition),
@@ -88,17 +90,39 @@ extension GnimuFrameV1.Frame {
                 wheelSpeedFrontRightKmh: v(.wheelSpeedFr),
                 wheelSpeedRearLeftKmh: v(.wheelSpeedRl),
                 wheelSpeedRearRightKmh: v(.wheelSpeedRr),
-                gear: i(.gear),
-                aux: [v(.aux1), v(.aux2), v(.aux3), v(.aux4)])
+                gear: i(.gear))
         }
 
-        if capabilities.contains(.power) {
+        if fill[.power] != nil {
             update.power = PowerBlock(
                 batteryPercent: i(.batteryCharge),
                 isCharging: flag(.charging),
                 supplyVolts: v(.supplyVoltage))
         }
         return update
+    }
+
+    /// The field in the spec's units, or nil if `fill` says the device
+    /// doesn't provide it.
+    nonisolated func value(_ field: GnimuFrameV1.Field, fill: GnimuFill) -> Double? {
+        let info = GnimuFrameV1.fields[field.rawValue]
+        guard let mask = fill[info.block], mask & (1 << UInt32(info.bit)) != 0 else { return nil }
+        return value(field)
+    }
+
+    /// Whether the position fields carry the receiver's values: they're sent
+    /// only with a 2D, 3D or GNSS + dead-reckoning fix, and are 0 otherwise.
+    nonisolated var gnssHasFix: Bool {
+        (2...4).contains(value(.fixType))
+    }
+
+    /// The receiver's GNSS time of week (iTOW), in ms, or nil when the device
+    /// sent 0 because the receiver's time isn't valid. A real 0 (the first
+    /// millisecond of the GPS week) is told apart by a UTC timestamp beside it.
+    nonisolated var gnssTimeOfWeekMs: UInt32? {
+        let tow = value(.gnssTimeOfWeek)
+        guard tow > 0 || value(.utcTimestamp) != 0 else { return nil }
+        return UInt32(max(0, tow))
     }
 }
 

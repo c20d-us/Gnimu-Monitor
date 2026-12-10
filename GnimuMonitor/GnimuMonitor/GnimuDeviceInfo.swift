@@ -22,26 +22,29 @@ import Foundation
 // Device Information Service. Parsing is tolerant: keys it doesn't know are
 // ignored, so a device can add settings without breaking this build.
 
-/// The Schema characteristic: what the device fills, and what its aux fields mean.
+/// A Gnimu device's fill masks by block: bit n set when the device provides
+/// the block's nth field. A block the device doesn't fill is absent.
+typealias GnimuFill = [GnimuFrameV1.Block: UInt32]
+
+/// The Schema characteristic: what the device fills, and how fast it sends.
 nonisolated struct GnimuSchema: Equatable, Sendable {
-    /// What one of the device's own extra vehicle channels is.
-    struct Aux: Equatable, Sendable {
-        let key: String      // "aux_1" ... "aux_4"
-        let name: String
-        let unit: String
-        /// Divide the raw integer by this to get the value in `unit`.
-        let scale: Int
-
-        func value(fromRaw raw: Double) -> Double { scale > 0 ? raw / Double(scale) : raw }
-    }
-
     let version: Int
     let product: String?
     let rateHz: Double?
     /// Per block (`gnss`, `imu`, `vehicle`, `power`), a mask of the fields the
-    /// device can provide at all, in the same bit layout as the block's valid mask.
+    /// device provides: bit n is the block's nth field, as the spec numbers
+    /// them. Blocks the device doesn't fill are absent.
     let fill: [String: UInt32]
-    let aux: [String: Aux]
+
+    /// The fill masks by block, for reading frames. Blocks the device
+    /// doesn't fill, or whose mask names no field, are absent.
+    var fillMasks: GnimuFill {
+        var masks: GnimuFill = [:]
+        for block in GnimuFrameV1.Block.allCases {
+            if let mask = fill[GnimuFrameV1.blocks[block.rawValue].key], mask != 0 { masks[block] = mask }
+        }
+        return masks
+    }
 
     static func parse(_ data: Data) -> GnimuSchema? {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -52,15 +55,8 @@ nonisolated struct GnimuSchema: Equatable, Sendable {
             if let n = mask as? NSNumber { fill[block] = n.uint32Value }
         }
 
-        var aux: [String: Aux] = [:]
-        for (key, entry) in (json["aux"] as? [String: Any]) ?? [:] {
-            guard let e = entry as? [String: Any], let name = e["k"] as? String else { continue }
-            aux[key] = Aux(key: key, name: name, unit: e["u"] as? String ?? "",
-                           scale: (e["s"] as? Int) ?? 1)
-        }
-
         return GnimuSchema(version: version, product: json["d"] as? String,
-                           rateHz: (json["r"] as? NSNumber)?.doubleValue, fill: fill, aux: aux)
+                           rateHz: (json["r"] as? NSNumber)?.doubleValue, fill: fill)
     }
 }
 

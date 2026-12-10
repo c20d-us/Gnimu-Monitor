@@ -386,7 +386,7 @@ extension HTMLReportRenderer {
         let unit = a.unit
         var out = "<section><h2>\(a.isGnimu ? "Frame cadence" : "Fix cadence")</h2>"
         if a.summary.framesWithoutEpoch > 0 {
-            out += "<p class=\"note\">\(a.summary.framesWithoutEpoch.formatted()) frames were sent before the receiver had resolved UTC (a cold start). "
+            out += "<p class=\"note\">\(a.summary.framesWithoutEpoch.formatted()) frames were sent before the receiver had a valid time (a cold start). "
             out += "They carry no GNSS epoch, so they are left out of the cadence figures here; the frame sequence check still covers them.</p>"
         }
         out += chart(id: "fixRate", title: a.isGnimu ? "Frame rate" : "Fix rate",

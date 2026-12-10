@@ -146,7 +146,11 @@ class BLEManager: NSObject, ObservableObject {
     /// identity comes from the standard Device Information Service; the schema
     /// and device info are the Gnimu protocol's own characteristics.
     @Published var deviceIdentity = DeviceIdentity()
-    @Published var gnimuSchema: GnimuSchema?
+    @Published var gnimuSchema: GnimuSchema? {
+        // The Gnimu frame doesn't say which blocks the device fills; the
+        // schema does, so the session needs it to read frames.
+        didSet { session.use(gnimuSchema) }
+    }
     @Published var gnimuDeviceInfo: GnimuDeviceInfo?
     /// The two characteristics' JSON as the device sent it, for the capture header.
     private(set) var gnimuSchemaJSON: Data?
@@ -224,11 +228,18 @@ class BLEManager: NSObject, ObservableObject {
         pruneTimer = nil
     }
 
+    /// A fresh decoding session for `proto`, handed the schema if one is
+    /// already known.
+    private func startSession(for proto: DeviceProtocol) {
+        session = proto.makeSession()
+        session.use(gnimuSchema)
+    }
+
     func connect(to device: DiscoveredDevice) {
         dismissNotice()
         stopScanning()
         deviceProtocol = device.deviceProtocol
-        session = deviceProtocol.makeSession()
+        startSession(for: deviceProtocol)
         selectedDeviceName = device.name
         connectedPeripheral = device.peripheral
         isConnecting = true
@@ -568,7 +579,7 @@ extension BLEManager: CBPeripheralDelegate {
         if let actual = DeviceProtocol.resolve(discoveredServices: services.map(\.uuid)),
            actual != deviceProtocol {
             deviceProtocol = actual
-            session = actual.makeSession()
+            startSession(for: actual)
         }
 
         for service in services {
@@ -680,7 +691,7 @@ extension BLEManager {
     func startReplay(_ capture: ReplayCapture, speed: Double = 1, loop: Bool = false) {
         stopReplay()
         deviceProtocol = capture.deviceProtocol
-        session = capture.deviceProtocol.makeSession()
+        startSession(for: capture.deviceProtocol)
         liveState = TelemetryState()
         telemetry = nil
         deviceIdentity = capture.identity

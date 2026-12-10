@@ -28,8 +28,7 @@ nonisolated struct DeviceProfile: Equatable, Sendable {
     var hasVehicle = false
     var hasPower = false
     /// The device has a GNSS receiver whose fix cadence can be tracked: from
-    /// the receiver's own epoch stamp (RaceBox) or the solution's arrival time
-    /// on the device clock (Gnimu protocol).
+    /// the receiver's time of week (iTOW), which both protocols carry.
     var hasReceiverClock = false
     /// Frames carry a header with device time and a sequence number, so the
     /// stream itself can be checked for rate, gaps and delivery.

@@ -15,7 +15,7 @@ struct GnimuDeviceSummaryTests {
     private let identity = DeviceIdentity(manufacturer: "Gnimu Labs", model: "Gnimu-CAN", serial: "1958745094",
                                           firmware: "0.1.0", hardware: "XIAO ESP32C6, 12V carrier v1.0")
     private let schema = GnimuSchema.parse(Data(
-        #"{"v":1,"d":"Gnimu-CAN","r":20,"fill":{"vehicle":3,"power":1},"aux":{"aux_1":{"k":"Boost target","u":"kPa","s":10}}}"#.utf8))
+        #"{"v":1,"d":"Gnimu-CAN","r":20,"fill":{"vehicle":3,"power":1}}"#.utf8))
     private let info = GnimuDeviceInfo.parse(Data(
         #"{"v":1,"build":{"rev":"9c1e4a7","utc":"2026-11-10T18:22:05Z","target":"esp32c6"},"cfg":{"frame_rate_hz":20,"obd_polling":true,"can_bitrate":500000}}"#.utf8))
 
@@ -25,7 +25,7 @@ struct GnimuDeviceSummaryTests {
 
     @Test func aFullDeviceFillsEverySection() throws {
         let s = GnimuDeviceSummary(identity: identity, schema: schema, info: info)
-        #expect(s.sections.map(\.title) == ["Device", "Firmware", "Output", "Other Channels", "Configuration"])
+        #expect(s.sections.map(\.title) == ["Device", "Firmware", "Output", "Configuration"])
 
         let device = try #require(section("Device", in: s))
         #expect(device.rows.map(\.label) == ["Product", "Manufacturer", "Model", "Serial Number", "Hardware"])
@@ -40,9 +40,6 @@ struct GnimuDeviceSummaryTests {
         #expect(output.rows.last?.value.contains("Vehicle") == true)
         #expect(output.rows.last?.value.contains("Power") == true)
         #expect(output.rows.last?.value.contains("GNSS") == false)
-
-        let aux = try #require(section("Other Channels", in: s))
-        #expect(aux.rows == [.init(label: "Boost target", value: "kPa")])
     }
 
     @Test func settingsAreListedByNameWithReadableLabels() throws {

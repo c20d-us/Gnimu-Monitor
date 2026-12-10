@@ -35,13 +35,22 @@ enum CaptureLines {
     /// A header line as JSON text, for the tests that write one by hand.
     static func headerText(for deviceProtocol: DeviceProtocol, nominalHz: Double? = nil,
                            startedAt: String = "2026-11-15T10:00:00.000Z",
-                           deviceName: String? = nil) -> String {
+                           deviceName: String? = nil, fill: GnimuFill = gnimuFillAll) -> String {
         var header: [String: Any] = [
             "type": "header", "schema": captureSchemaVersion, "format": "gnimu-capture-jsonl",
             "startedAt": startedAt,
             "capture": captureBlock(for: deviceProtocol, nominalHz: nominalHz),
         ]
-        if let deviceName { header["device"] = ["name": deviceName] }
+        var device: [String: Any] = [:]
+        if let deviceName { device["name"] = deviceName }
+        // A Gnimu capture's header holds the device's schema; its fill masks
+        // say what the frames carry.
+        if deviceProtocol == .gnimu {
+            device["schema"] = ["v": 1, "fill": Dictionary(uniqueKeysWithValues: fill.map {
+                (GnimuFrameV1.blocks[$0.key.rawValue].key, $0.value)
+            })]
+        }
+        if !device.isEmpty { header["device"] = device }
         let data = try! JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }

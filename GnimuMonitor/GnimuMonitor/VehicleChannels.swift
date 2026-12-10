@@ -22,7 +22,7 @@ import Foundation
 /// vehicle field the spec defines.
 nonisolated struct VehicleChannel: Sendable {
     enum Group: Int, CaseIterable, Sendable {
-        case engine, drivetrain, chassis, environment, aux
+        case engine, drivetrain, chassis, environment
 
         var title: String {
             switch self {
@@ -30,14 +30,13 @@ nonisolated struct VehicleChannel: Sendable {
             case .drivetrain:  return "Drivetrain"
             case .chassis:     return "Chassis"
             case .environment: return "Environment"
-            case .aux:         return "Other Channels"
             }
         }
     }
 
     enum Quantity: Sendable {
         case rpm, percent, speed, temperature, pressure, degrees, degreesPerSecond
-        case acceleration, gear, pedal, aux
+        case acceleration, gear, pedal
     }
 
     /// The spec's name for the field, as the device's schema and the protocol
@@ -50,7 +49,7 @@ nonisolated struct VehicleChannel: Sendable {
     let read: @Sendable (VehicleBlock) -> Double?
 
     /// The value as text in the chosen units, or a dash if the device has none.
-    func text(in vehicle: VehicleBlock, units: DisplayUnits, schema: GnimuSchema?) -> String {
+    func text(in vehicle: VehicleBlock, units: DisplayUnits) -> String {
         guard let value = read(vehicle) else { return "—" }
         switch quantity {
         case .rpm:              return String(format: "%.0f rpm", value)
@@ -63,16 +62,7 @@ nonisolated struct VehicleChannel: Sendable {
         case .acceleration:     return String(format: "%.2f g", value)
         case .pedal:            return value != 0 ? "Pressed" : "Released"
         case .gear:             return Self.gearText(Int(value))
-        case .aux:
-            guard let aux = schema?.aux[key] else { return String(format: "%g (raw)", value) }
-            return String(format: "%g", aux.value(fromRaw: value)) + (aux.unit.isEmpty ? "" : " \(aux.unit)")
         }
-    }
-
-    /// The label to show: an aux channel goes by the name the device gives it.
-    func displayLabel(schema: GnimuSchema?) -> String {
-        if quantity == .aux, let name = schema?.aux[key]?.name { return name }
-        return label
     }
 
     static func gearText(_ gear: Int) -> String {
@@ -85,6 +75,13 @@ nonisolated struct VehicleChannel: Sendable {
 
     /// The vehicle channels this device can provide, per its schema, or nil if
     /// the schema hasn't been read (or says nothing about the vehicle block).
+    /// Whether to show the channel `key`: the schema says the device provides
+    /// it, or there's no schema to say. The frame sends a field the device
+    /// doesn't provide as 0, so a value can't decide this.
+    static func isShown(_ key: String, schema: GnimuSchema?) -> Bool {
+        filledKeys(in: schema)?.contains(key) ?? true
+    }
+
     static func filledKeys(in schema: GnimuSchema?) -> Set<String>? {
         guard let mask = schema?.fill["vehicle"] else { return nil }
         let keys = GnimuFrameV1.fields
@@ -129,14 +126,9 @@ nonisolated struct VehicleChannel: Sendable {
 
         c("ambient_temp", "Ambient Air Temperature", .environment, .temperature) { $0.ambientTempC },
         c("fuel_level", "Fuel Level", .environment, .percent) { $0.fuelLevelPercent },
-
-        c("aux_1", "Aux 1", .aux, .aux) { $0.aux[0] },
-        c("aux_2", "Aux 2", .aux, .aux) { $0.aux[1] },
-        c("aux_3", "Aux 3", .aux, .aux) { $0.aux[2] },
-        c("aux_4", "Aux 4", .aux, .aux) { $0.aux[3] },
     ]
 
-    /// The valid channel values of a frame, by key, for the change tracker.
+    /// The channel values of a frame, by key, for the change tracker.
     static func values(in vehicle: VehicleBlock) -> [String: Double] {
         var out: [String: Double] = [:]
         for channel in all { if let v = channel.read(vehicle) { out[channel.key] = v } }

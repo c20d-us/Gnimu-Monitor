@@ -125,7 +125,7 @@ struct ProtocolConstantsTests {
 
     @Test func framesAreTheirProtocolsSize() {
         #expect(DeviceProtocol.raceBox.frameBytes == 88)
-        #expect(DeviceProtocol.gnimu.frameBytes == 140)
+        #expect(DeviceProtocol.gnimu.frameBytes == 115)
     }
 
     @Test func capturesRecordTheProtocolByRawValue() {

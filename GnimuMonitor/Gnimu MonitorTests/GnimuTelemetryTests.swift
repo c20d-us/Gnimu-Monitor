@@ -24,36 +24,50 @@ private func bytes(fromHex hex: String) -> [UInt8] {
     return out
 }
 
-private func update(named name: String) throws -> TelemetryUpdate {
+/// What the vectors' devices would say in their schemas.
+private let canFill: GnimuFill = [.vehicle: 0b1_0100_0011, .power: 1]   // rpm, throttle, ambient, transmission
+private let gnimuFill: GnimuFill = [.gnss: gnimuFillAll[.gnss]!, .imu: gnimuFillAll[.imu]!, .power: 0b111]
+
+private func update(named name: String, fill: GnimuFill = gnimuFillAll) throws -> TelemetryUpdate {
     let vector = try #require(gnimuFrameV1TestVectors.first { $0.name == name })
-    return try V1.Frame(bytes(fromHex: vector.hex)).telemetryUpdate
+    return try V1.Frame(bytes(fromHex: vector.hex)).telemetryUpdate(fill: fill)
 }
 
 // MARK: - Frame to telemetry
 
 struct GnimuAdapterTests {
 
-    @Test func blocksAppearExactlyWhenTheCapabilitiesSayTheDeviceFillsThem() throws {
+    @Test func blocksAppearExactlyWhenTheSchemaFillsThem() throws {
         for vector in gnimuFrameV1TestVectors {
-            let u = try V1.Frame(bytes(fromHex: vector.hex)).telemetryUpdate
-            #expect(u.header != nil, "\(vector.name)")
-            #expect((u.gnss != nil) == (vector.capabilities & 1 != 0), "\(vector.name) gnss")
-            #expect((u.imu != nil) == (vector.capabilities & 2 != 0), "\(vector.name) imu")
-            #expect((u.vehicle != nil) == (vector.capabilities & 4 != 0), "\(vector.name) vehicle")
-            #expect((u.power != nil) == (vector.capabilities & 8 != 0), "\(vector.name) power")
+            let frame = try V1.Frame(bytes(fromHex: vector.hex))
+            let all = frame.telemetryUpdate(fill: gnimuFillAll)
+            #expect(all.header != nil && all.gnss != nil && all.imu != nil
+                    && all.vehicle != nil && all.power != nil, "\(vector.name)")
+            let can = frame.telemetryUpdate(fill: canFill)
+            #expect(can.gnss == nil && can.imu == nil && can.vehicle != nil && can.power != nil, "\(vector.name)")
         }
     }
 
-    @Test func headerCarriesDeviceTimeSequenceStateAndCapabilities() throws {
+    @Test func withoutASchemaAFrameCarriesOnlyItsHeader() throws {
+        let u = try update(named: "gnimu-can-running", fill: [:])
+        #expect(u.header?.sequence == 201)
+        #expect(u.gnss == nil && u.imu == nil && u.vehicle == nil && u.power == nil)
+    }
+
+    @Test func aBlockWhoseMaskIsZeroIsntFilled() {
+        let schema = GnimuSchema.parse(Data(#"{"v":1,"fill":{"gnss":0,"vehicle":3}}"#.utf8))
+        #expect(schema?.fillMasks == [.vehicle: 3])
+    }
+
+    @Test func headerCarriesDeviceTimeSequenceAndState() throws {
         let h = try #require(try update(named: "gnimu-can-running").header)
         #expect(h.deviceTimeMs == 734_120)
         #expect(h.sequence == 201)
         #expect(h.stateRaw == 2)
-        #expect(h.capabilities == 12)
     }
 
     @Test func aGnimuCANFrameFillsTheVehicleAndPowerBlocksOnly() throws {
-        let u = try update(named: "gnimu-can-running")
+        let u = try update(named: "gnimu-can-running", fill: canFill)
         #expect(u.gnss == nil && u.imu == nil)
 
         let v = try #require(u.vehicle)
@@ -61,25 +75,27 @@ struct GnimuAdapterTests {
         #expect(v.throttlePercent == 42.7)
         #expect(v.ambientTempC == 18.5)
         #expect(v.transmissionTempC == 85.5)
-        // Everything the vector doesn't carry is nil, not zero.
+        // Fields the schema doesn't fill are nil, not the frame's zero.
         #expect(v.coolantTempC == nil && v.speedKmh == nil && v.boostKpa == nil && v.gear == nil)
-        #expect(v.brakePressed == nil && v.aux == [nil, nil, nil, nil])
+        #expect(v.brakePressed == nil)
 
         let p = try #require(u.power)
         #expect(p.supplyVolts == 14.12)
         #expect(p.batteryPercent == nil && p.isCharging == nil)
     }
 
-    @Test func aWaitingFrameHasOnlyTheSupplyVoltage() throws {
-        let u = try update(named: "gnimu-can-waiting")
+    @Test func aFilledFieldMissingRightNowReadsZero() throws {
+        let u = try update(named: "gnimu-can-waiting", fill: canFill)
         let v = try #require(u.vehicle)
-        #expect(v == VehicleBlock())                          // present, nothing valid
+        #expect(v.engineSpeedRpm == 0 && v.throttlePercent == 0)
+        #expect(v.coolantTempC == nil)
         #expect(u.power?.supplyVolts == 12.48)
         #expect(u.header?.stateRaw == 3)
     }
 
     @Test func aGnssAndImuFrameFillsPositionMotionAndTheInertialBlock() throws {
-        let u = try update(named: "gnimu-parked")
+        let u = try update(named: "gnimu-parked", fill: gnimuFill)
+        #expect(u.vehicle == nil)
         let g = try #require(u.gnss)
         #expect(g.hasFix)
         #expect(g.fixType == 3)
@@ -91,8 +107,8 @@ struct GnimuAdapterTests {
         #expect(g.pdop == 1.2)
         #expect(g.horizontalAccuracy == 0.412)
         #expect(g.timeAccuracyNs == 21)
-        #expect(g.headingDeg == nil && g.headingAccuracyDeg == nil)
-        #expect(g.timeOfWeekMs == nil)                        // the protocol has none
+        #expect(g.headingDeg == 0 && g.headingAccuracyDeg == nil)
+        #expect(g.timeOfWeekMs == 472_035_500)
         #expect(g.date == UTCDate(year: 2026, month: 10, day: 30))
         #expect(g.time == UTCTime(hour: 11, minute: 6, second: 57))
 
@@ -107,57 +123,74 @@ struct GnimuAdapterTests {
     }
 
     @Test func signedFieldsComeThroughNegative() throws {
-        let v = try #require(try update(named: "edges").vehicle)
+        let u = try update(named: "edges")
+        let v = try #require(u.vehicle)
         #expect(v.gear == -1)
         #expect(v.ambientTempC == -12.4)
         #expect(v.steeringAngleDeg == -12.3)
-        #expect(v.aux[0] == 1234)                             // raw: the schema scales aux fields
-        #expect(try #require(try update(named: "edges").imu).lateralG == -32.768)
+        #expect(try #require(u.imu).lateralG == -32.768)
     }
 
-    @Test func aGnssDeviceWithoutAFixStillHasAGnssBlock() throws {
+    @Test func withoutAFixThePositionFieldsAreNil() throws {
         var b = GnimuFrameBuilder()
-        b.capabilities = 1
         b.set(.satellites, 4)
         b.set(.fixType, 0)
-        let g = try #require(try V1.Frame(b.build()).telemetryUpdate.gnss)
+        b.set(.horizontalAccuracy, 12.5)
+        let g = try #require(try V1.Frame(b.build()).telemetryUpdate(fill: gnimuFill).gnss)
         #expect(!g.hasFix)
         #expect(g.satellites == 4)
         #expect(g.fixType == 0)
+        #expect(g.horizontalAccuracy == 12.5)
         #expect(g.latitude == nil && g.longitude == nil && g.coordinate == nil)
+        #expect(g.speedKmh == nil && g.headingDeg == nil && g.altitudeMSL == nil)
+        #expect(g.date == nil && g.time == nil && g.timeAccuracyNs == nil && g.timeOfWeekMs == nil)
+    }
+
+    @Test(arguments: [(0, false), (1, false), (2, true), (3, true), (4, true), (5, false)])
+    func aFixIsATwoDThreeDOrDeadReckoningFixType(fixType: Int, hasFix: Bool) throws {
+        var b = GnimuFrameBuilder()
+        b.set(.fixType, Double(fixType))
+        b.set(.latitude, 10)
+        b.set(.longitude, 20)
+        let g = try #require(try V1.Frame(b.build()).telemetryUpdate(fill: gnimuFill).gnss)
+        #expect(g.hasFix == hasFix)
+        #expect((g.coordinate != nil) == hasFix)
+    }
+
+    @Test func timeOfWeekCanComeBeforeUtc() throws {
+        // A cold start: the receiver's time is valid before leap seconds are known.
+        var b = GnimuFrameBuilder()
+        b.set(.gnssTimeOfWeek, 123_456)
+        let g = try #require(try V1.Frame(b.build()).telemetryUpdate(fill: gnimuFill).gnss)
+        #expect(g.timeOfWeekMs == 123_456)
         #expect(g.date == nil && g.time == nil)
     }
 
-    @Test func aFixNeedsBothCoordinatesValid() throws {
-        var onlyLatitude = GnimuFrameBuilder()
-        onlyLatitude.capabilities = 1
-        onlyLatitude.set(.latitude, 10)
-        #expect(try #require(try V1.Frame(onlyLatitude.build()).telemetryUpdate.gnss).hasFix == false)
-
-        var both = onlyLatitude
-        both.set(.longitude, 20)
-        #expect(try #require(try V1.Frame(both.build()).telemetryUpdate.gnss).hasFix)
+    @Test func aTimeOfWeekOfZeroIsRealOnlyBesideAUtcTimestamp() throws {
+        var b = GnimuFrameBuilder()
+        #expect(try V1.Frame(b.build()).telemetryUpdate(fill: gnimuFill).gnss?.timeOfWeekMs == nil)
+        b.set(.utcTimestamp, 1_780_000_000_000)
+        #expect(try V1.Frame(b.build()).telemetryUpdate(fill: gnimuFill).gnss?.timeOfWeekMs == 0)
     }
 
     @Test func switchesBecomeBooleans() throws {
         var b = GnimuFrameBuilder()
-        b.capabilities = 4
         b.set(.brakeSwitch, 1)
         b.set(.clutchSwitch, 0)
-        let v = try #require(try V1.Frame(b.build()).telemetryUpdate.vehicle)
+        let v = try #require(try V1.Frame(b.build()).telemetryUpdate(fill: gnimuFillAll).vehicle)
         #expect(v.brakePressed == true)
         #expect(v.clutchPressed == false)
     }
 
     @Test func updatesMergeIntoTheStateByBlock() throws {
         var state = TelemetryState()
-        state.apply(try update(named: "gnimu-can-running"), at: Date(timeIntervalSinceReferenceDate: 1))
+        state.apply(try update(named: "gnimu-can-running", fill: canFill), at: Date(timeIntervalSinceReferenceDate: 1))
         #expect(state.vehicle?.engineSpeedRpm == 3250)
         #expect(state.header?.sequence == 201)
         #expect(state.gnss == nil)
 
         // A later frame replaces the blocks it carries and leaves the rest.
-        state.apply(try update(named: "gnimu-parked"), at: Date(timeIntervalSinceReferenceDate: 2))
+        state.apply(try update(named: "gnimu-parked", fill: gnimuFill), at: Date(timeIntervalSinceReferenceDate: 2))
         #expect(state.gnss?.satellites == 17)
         #expect(state.vehicle?.engineSpeedRpm == 3250)        // not in this frame's blocks
         #expect(state.vehicleUpdatedAt == Date(timeIntervalSinceReferenceDate: 1))
@@ -208,10 +241,11 @@ struct UTCInstantTests {
 
 struct GnimuSessionTests {
     private let frameUUID = DeviceProtocol.gnimuFrameCharacteristicUUID
+    private let canSchema = GnimuSchema.parse(Data(#"{"v":1,"fill":{"vehicle":3,"power":1}}"#.utf8))
+    private let gnssSchema = GnimuSchema.parse(Data(#"{"v":1,"fill":{"gnss":16383}}"#.utf8))
 
     private func goodFrame() -> Data {
         var b = GnimuFrameBuilder()
-        b.capabilities = 12
         b.sequence = 7
         b.set(.engineSpeed, 2500)
         return Data(b.build())
@@ -219,6 +253,7 @@ struct GnimuSessionTests {
 
     @Test func eachNotificationIsOneFrame() throws {
         var session = DeviceProtocol.gnimu.makeSession()
+        session.use(canSchema)
         let data = goodFrame()
         let out = session.receive(data, from: frameUUID)
         #expect(out.count == 1)
@@ -228,57 +263,54 @@ struct GnimuSessionTests {
         #expect(out.first?.update.header?.sequence == 7)
     }
 
-    private func gnssFrame(deviceTime: Int32, utcMs: Double?) -> Data {
+    @Test func untilTheSchemaArrivesFramesCarryOnlyTheirHeader() {
+        var session = DeviceProtocol.gnimu.makeSession()
+        let before = session.receive(goodFrame(), from: frameUUID).first?.update
+        #expect(before?.header?.sequence == 7 && before?.vehicle == nil)
+        session.use(canSchema)
+        #expect(session.receive(goodFrame(), from: frameUUID).first?.update.vehicle?.engineSpeedRpm == 2500)
+        session.use(nil)
+        #expect(session.receive(goodFrame(), from: frameUUID).first?.update.vehicle == nil)
+    }
+
+    private func gnssFrame(deviceTime: Int32, timeOfWeekMs: Double?) -> Data {
         var b = GnimuFrameBuilder()
         b.deviceTimeMs = deviceTime
-        b.capabilities = 1   // GNSS
+        b.set(.fixType, 3)
         b.set(.latitude, 10)
-        if let utcMs { b.set(.utcTimestamp, utcMs) }
+        if let timeOfWeekMs { b.set(.gnssTimeOfWeek, timeOfWeekMs) }
         return Data(b.build())
     }
 
-    @Test func gnssEpochIsTheReceiversUtcTimestamp() {
+    @Test func gnssEpochIsTheReceiversTimeOfWeek() {
         var session = GnimuFrameSession()
-        let utc = 1_780_000_000_050.4
-        let out = session.receive(gnssFrame(deviceTime: 10_000, utcMs: utc), from: frameUUID)
-        #expect(out.first?.gnssEpochMs == UInt32(truncatingIfNeeded: Int64(utc.rounded())))
+        session.use(gnssSchema)
+        let out = session.receive(gnssFrame(deviceTime: 10_000, timeOfWeekMs: 472_035_500), from: frameUUID)
+        #expect(out.first?.gnssEpochMs == 472_035_500)
     }
 
     @Test func epochStepsFollowTheReceiverNotTheSendTime() {
         // The device stamps frames as it sends them, so one can go out 10 ms
-        // late; the receiver's timestamp is unaffected.
+        // late; the receiver's time of week is unaffected.
         var session = GnimuFrameSession()
-        let a = session.receive(gnssFrame(deviceTime: 10_000, utcMs: 1_780_000_000_000), from: frameUUID)
-        let b = session.receive(gnssFrame(deviceTime: 10_060, utcMs: 1_780_000_000_050), from: frameUUID)
-        let epochs = [a, b].compactMap { $0.first?.gnssEpochMs }
-        #expect(epochs.count == 2)
-        #expect(Int64(epochs[1]) - Int64(epochs[0]) == 50)
+        session.use(gnssSchema)
+        let a = session.receive(gnssFrame(deviceTime: 10_000, timeOfWeekMs: 1_000), from: frameUUID)
+        let b = session.receive(gnssFrame(deviceTime: 10_060, timeOfWeekMs: 1_050), from: frameUUID)
+        #expect([a, b].compactMap { $0.first?.gnssEpochMs } == [1_000, 1_050])
     }
 
-    @Test func framesRepeatingASolutionShareAnEpoch() {
+    @Test func noEpochWithoutAValidTimeOrAGnssSchema() {
         var session = GnimuFrameSession()
-        let a = session.receive(gnssFrame(deviceTime: 10_000, utcMs: 1_780_000_000_000), from: frameUUID)
-        let b = session.receive(gnssFrame(deviceTime: 10_040, utcMs: 1_780_000_000_000), from: frameUUID)
-        #expect(a.first?.gnssEpochMs == b.first?.gnssEpochMs)
+        session.use(gnssSchema)
+        #expect(session.receive(gnssFrame(deviceTime: 10_000, timeOfWeekMs: nil), from: frameUUID).first?.gnssEpochMs == nil)
+        session.use(canSchema)
+        #expect(session.receive(gnssFrame(deviceTime: 10_000, timeOfWeekMs: 1_000), from: frameUUID).first?.gnssEpochMs == nil)
     }
 
-    @Test func noEpochWithoutAValidTimestamp() {
-        var session = GnimuFrameSession()
-        #expect(session.receive(gnssFrame(deviceTime: 10_000, utcMs: nil), from: frameUUID).first?.gnssEpochMs == nil)
-    }
-
-    @Test(arguments: [0, 20, 88, 139, 141, 182])
+    @Test(arguments: [0, 20, 88, 114, 116, 140, 182])
     func aNotificationOfAnyOtherLengthIsDropped(length: Int) {
         var session = GnimuFrameSession()
         #expect(session.receive(Data(repeating: 0, count: length), from: frameUUID).isEmpty)
-        #expect(session.rejected == 1)
-    }
-
-    @Test func anotherSpecVersionIsDropped() {
-        var session = GnimuFrameSession()
-        var data = [UInt8](goodFrame())
-        data[V1.specVersionOffset] = 2
-        #expect(session.receive(Data(data), from: frameUUID).isEmpty)
         #expect(session.rejected == 1)
     }
 
