@@ -34,8 +34,13 @@ private struct GnssGnimuCapture {
     var timeOfWeekErrorMs = 0.0
     var includeTrailer = true
 
-    /// 0-4 s parked, then 10 m/s east.
-    static func speedKmh(at t: Double) -> Double { t < 4 ? 0 : 36 }
+    /// How long the device stays parked before driving off.
+    var parkedSeconds = 4.0
+    /// The receiver's fix type in every frame; 0 is no fix.
+    var fixType = 3.0
+
+    /// Parked, then 10 m/s east.
+    func speedKmh(at t: Double) -> Double { t < parkedSeconds ? 0 : 36 }
 
     func data() -> Data {
         var lines = [header()]
@@ -55,7 +60,7 @@ private struct GnssGnimuCapture {
             // A new GNSS solution lands every 1/gnssHz s; frames in between
             // repeat it.
             if t - lastSolutionT >= 1 / gnssHz - 1e-9 {
-                if lastSolutionT >= 0 { east += Self.speedKmh(at: t) / 3.6 / gnssHz }
+                if lastSolutionT >= 0 { east += speedKmh(at: t) / 3.6 / gnssHz }
                 lastSolutionT = t
                 solutionCount += 1
             }
@@ -69,13 +74,13 @@ private struct GnssGnimuCapture {
             let wobble = (solutionCount % 2 == 0 ? 1.0 : -1.0) * positionWobbleM
             let along = freezePosition ? 0 : east
             b.set(.longitude, -0.1 + (along + wobble) / 111_320 / cos(51.5 * .pi / 180))
-            b.set(.groundSpeed, Self.speedKmh(at: t))
+            b.set(.groundSpeed, speedKmh(at: t))
             b.set(.speedAccuracy, 0.5)
             b.set(.satellites, 14)
             b.set(.pdop, 1.1)
             b.set(.horizontalAccuracy, 0.8)
             b.set(.verticalAccuracy, 1.2)
-            b.set(.fixType, 3)
+            b.set(.fixType, fixType)
             // The receiver steps its time of week by exactly one period per
             // solution, and its UTC timestamp describes the same instant.
             if i >= coldStartFrames {
@@ -130,8 +135,10 @@ struct GnimuCaptureAnalyzerTests {
         #expect(a.checks.allSatisfy { $0.status != .fail })
         #expect(check(a, "frame-sequence")?.status == .pass)
         #expect(check(a, "clock-monotonic")?.status == .pass)
-        #expect(check(a, "clock-fields")?.status == .notApplicable)
-        #expect(check(a, "speed-vs-position")?.status == .notApplicable)
+        // A device without GNSS or an IMU isn't given the checks that need them.
+        #expect(check(a, "clock-fields") == nil)
+        #expect(check(a, "speed-vs-position") == nil)
+        #expect(check(a, "imu-at-rest") == nil)
     }
 
     @Test func anAllInOneCaptureAnalysesCleanly() throws {
@@ -248,6 +255,38 @@ struct GnimuCaptureAnalyzerTests {
         #expect(a.summary.nominalHz == nil)
     }
 
+    @Test func withoutAFixTheGnssAndRestChecksSayWhy() throws {
+        var capture = GnssGnimuCapture()
+        capture.fixType = 0
+        let a = try analyze(capture.data())
+        let speed = try #require(check(a, "speed-vs-position"))
+        #expect(speed.status == .notApplicable)
+        #expect(speed.example == "There was no GNSS fix in this capture.")
+        let rest = try #require(check(a, "imu-at-rest"))
+        #expect(rest.status == .notApplicable)
+        #expect(rest.example == "There was no GNSS fix to tell when the device was at rest.")
+        // The receiver's time doesn't need a fix.
+        #expect(check(a, "clock-fields")?.status == .pass)
+    }
+
+    @Test func withoutAValidTimeTheClockCheckSaysWhy() throws {
+        var capture = GnssGnimuCapture()
+        capture.coldStartFrames = 400                     // the whole capture
+        let a = try analyze(capture.data())
+        let c = try #require(check(a, "clock-fields"))
+        #expect(c.status == .notApplicable)
+        #expect(c.example == "The receiver never had a valid UTC time and time of week together.")
+    }
+
+    @Test func aDeviceMovingThroughoutNeverCameToRest() throws {
+        var capture = GnssGnimuCapture()
+        capture.parkedSeconds = 0
+        let a = try analyze(capture.data())
+        let rest = try #require(check(a, "imu-at-rest"))
+        #expect(rest.status == .notApplicable)
+        #expect(rest.example == "The device never came to rest in this capture.")
+    }
+
     @Test func aTimeOfWeekThatDisagreesWithUtcFailsTheClockCheck() throws {
         var capture = GnssGnimuCapture()
         capture.timeOfWeekErrorMs = 1_000                // as if the leap seconds were miscounted
@@ -267,6 +306,9 @@ struct GnimuCaptureAnalyzerTests {
         let a = try analyze(Data((lines.joined(separator: "\n") + "\n").utf8))
         #expect(!a.hasGnss)
         #expect(a.summary.nominalHz == 20)
+        // An IMU with no GNSS: the IMU check stays, and says it couldn't tell rest.
+        #expect(check(a, "clock-fields") == nil && check(a, "speed-vs-position") == nil)
+        #expect(check(a, "imu-at-rest")?.example == "There was no GNSS fix to tell when the device was at rest.")
     }
 
     @Test func aRestartIsFlaggedWithoutBreakingTheClockCheck() throws {
@@ -316,6 +358,8 @@ struct GnimuReportTests {
         #expect(html.contains("Frames received"))
         #expect(html.contains("Device time sequence"))
         #expect(!html.contains("GNSS quality"))
+        #expect(!html.contains("IMU at rest"))
+        #expect(!html.contains("never came to rest"))
     }
 
     @Test func theMarkdownReportOfACanCaptureSkipsGnss() throws {

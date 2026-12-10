@@ -241,6 +241,9 @@ nonisolated enum CaptureAnalyzer {
         var firstSpeedMismatch: Double?
         var speedMismatchExample: String?
         var restAccelStats = RunningStats(), restGyroStats = RunningStats()
+        /// What the frames carried, so a check the device can't support is left
+        /// out and one that found nothing to test can say why.
+        var gnssFrames = 0, imuFrames = 0, groundSpeedFrames = 0, fixFrames = 0
         var rangeViolations = 0
         var firstRangeViolation: Double?
         var rangeViolationExample: String?
@@ -585,6 +588,11 @@ nonisolated enum CaptureAnalyzer {
         private var clockName: String { isGnimu ? "Device time" : "iTOW" }
 
         private mutating func ingestConsistency(t: Double, sample: AnalysisSample) {
+            if sample.hasGnssBlock { gnssFrames += 1 }
+            if sample.hasFix { fixFrames += 1 }
+            if sample.accelG != nil { imuFrames += 1 }
+            if sample.groundSpeedMs != nil { groundSpeedFrames += 1 }
+
             if let previous {
                 let delta = Double(sample.clockMs) - Double(previous.clockMs)
                 if delta < 0 {
@@ -877,43 +885,58 @@ nonisolated enum CaptureAnalyzer {
                 failures: undecodableLines, samples: packets + undecodableLines,
                 firstFailureAt: nil, example: nil))
 
-            checks.append(ConsistencyCheck(
-                id: "clock-fields",
-                title: "Clock field agreement",
-                detail: isGnimu
-                    ? "The frame's UTC timestamp must match the instant its own iTOW describes, to within \(Int(AnalysisSample.utcItowToleranceMs)) ms, allowing for the 18-second GPS-UTC offset."
-                    : "The packet's broken-out UTC clock must match the instant its own iTOW describes, allowing for the 18-second GPS-UTC offset.",
-                status: clockFieldSamples == 0 ? .notApplicable
-                    : (clockFieldMismatches == 0 ? .pass
-                       : (clockFieldMismatches > clockFieldSamples / 100 ? .fail : .warn)),
-                failures: clockFieldMismatches, samples: clockFieldSamples,
-                firstFailureAt: firstClockMismatch, example: clockMismatchExample))
-
-            checks.append(ConsistencyCheck(
-                id: "speed-vs-position",
-                title: "Speed against position",
-                detail: "Distance covered between consecutive fixes must agree with the ground speed reported for the same interval.",
-                status: speedSamples == 0 ? .notApplicable
-                    : (speedMismatches == 0 ? .pass
-                       : (speedMismatches > speedSamples / 50 ? .fail : .warn)),
-                failures: speedMismatches, samples: speedSamples,
-                firstFailureAt: firstSpeedMismatch, example: speedMismatchExample))
-
-            if restAccelStats.isEmpty {
+            // Checks that need GNSS or IMU data are left out for a device that
+            // doesn't provide it, as the report's GNSS sections are. N/A is
+            // kept for a device that has the data but whose capture gave the
+            // check nothing to test, and says why.
+            if gnssFrames > 0 {
                 checks.append(ConsistencyCheck(
-                    id: "imu-at-rest", title: "IMU at rest",
-                    detail: "With the device stationary the accelerometer should read one gravity and the gyroscopes should read nothing.",
-                    status: .notApplicable, failures: 0, samples: 0,
-                    firstFailureAt: nil, example: "The device never came to rest in this capture."))
-            } else {
-                let deviation = abs(restAccelStats.mean - 1.0)
+                    id: "clock-fields",
+                    title: "Clock field agreement",
+                    detail: isGnimu
+                        ? "The frame's UTC timestamp must match the instant its own iTOW describes, to within \(Int(AnalysisSample.utcItowToleranceMs)) ms, allowing for the 18-second GPS-UTC offset."
+                        : "The packet's broken-out UTC clock must match the instant its own iTOW describes, allowing for the 18-second GPS-UTC offset.",
+                    status: clockFieldSamples == 0 ? .notApplicable
+                        : (clockFieldMismatches == 0 ? .pass
+                           : (clockFieldMismatches > clockFieldSamples / 100 ? .fail : .warn)),
+                    failures: clockFieldMismatches, samples: clockFieldSamples,
+                    firstFailureAt: firstClockMismatch,
+                    example: clockFieldSamples == 0
+                        ? "The receiver never had a valid UTC time and time of week together."
+                        : clockMismatchExample))
+
                 checks.append(ConsistencyCheck(
-                    id: "imu-at-rest", title: "IMU at rest",
-                    detail: "With the device stationary the accelerometer should read one gravity and the gyroscopes should read nothing.",
-                    status: deviation < 0.05 ? .pass : (deviation < 0.15 ? .warn : .fail),
-                    failures: 0, samples: restAccelStats.count, firstFailureAt: nil,
-                    example: String(format: "mean %.3f g at rest, gyro %.2f °/s",
-                                    restAccelStats.mean, restGyroStats.mean)))
+                    id: "speed-vs-position",
+                    title: "Speed against position",
+                    detail: "Distance covered between consecutive fixes must agree with the ground speed reported for the same interval.",
+                    status: speedSamples == 0 ? .notApplicable
+                        : (speedMismatches == 0 ? .pass
+                           : (speedMismatches > speedSamples / 50 ? .fail : .warn)),
+                    failures: speedMismatches, samples: speedSamples,
+                    firstFailureAt: firstSpeedMismatch,
+                    example: speedSamples > 0 ? speedMismatchExample
+                        : fixFrames == 0 ? "There was no GNSS fix in this capture."
+                        : "There were never two fixes far enough apart to compare."))
+            }
+
+            if imuFrames > 0 {
+                let detail = "With the device stationary the accelerometer should read one gravity and the gyroscopes should read nothing."
+                if restAccelStats.isEmpty {
+                    checks.append(ConsistencyCheck(
+                        id: "imu-at-rest", title: "IMU at rest", detail: detail,
+                        status: .notApplicable, failures: 0, samples: 0, firstFailureAt: nil,
+                        example: groundSpeedFrames == 0
+                            ? "There was no GNSS fix to tell when the device was at rest."
+                            : "The device never came to rest in this capture."))
+                } else {
+                    let deviation = abs(restAccelStats.mean - 1.0)
+                    checks.append(ConsistencyCheck(
+                        id: "imu-at-rest", title: "IMU at rest", detail: detail,
+                        status: deviation < 0.05 ? .pass : (deviation < 0.15 ? .warn : .fail),
+                        failures: 0, samples: restAccelStats.count, firstFailureAt: nil,
+                        example: String(format: "mean %.3f g at rest, gyro %.2f °/s",
+                                        restAccelStats.mean, restGyroStats.mean)))
+                }
             }
 
             checks.append(ConsistencyCheck(

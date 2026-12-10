@@ -362,8 +362,8 @@ nonisolated struct CaptureAnalysis: Sendable {
 // MARK: - What the capture holds
 
 nonisolated extension CaptureAnalysis {
-    /// The capture is in the Gnimu protocol, whose frames have no iTOW and
-    /// carry a counter.
+    /// The capture is in the Gnimu protocol, whose frames carry a device
+    /// clock and a counter.
     var isGnimu: Bool { header.protocolName == DeviceProtocol.gnimu.rawValue }
 
     /// The protocol's name as the report shows it, e.g. "Gnimu protocol".
