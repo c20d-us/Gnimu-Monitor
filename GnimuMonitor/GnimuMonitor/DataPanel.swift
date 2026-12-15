@@ -100,17 +100,27 @@ struct DataPanel: View {
 
     /// A number in the given format, or a dash where the device has no value.
     private func text(_ value: Double?, _ format: String) -> String {
-        value.map { String(format: format, $0) } ?? "—"
+        value.map { formatNumber(format, $0) } ?? "—"
     }
 
     /// A speed in the chosen unit; `format` takes the number, then the unit label.
     private func speed(_ kmh: Double?, _ format: String) -> String {
-        kmh.map { String(format: format, speedUnit.value(fromKmh: $0), speedUnit.label) } ?? "—"
+        kmh.map { formatNumber(format, speedUnit.value(fromKmh: $0), speedUnit.label) } ?? "—"
     }
 
     private func heading(_ gnss: GnssBlock?) -> String {
         guard let cardinal = gnss?.headingCardinal, let degrees = gnss?.headingDeg else { return "—" }
-        return String(format: "%@ %.2f °", cardinal, degrees)
+        return formatNumber("%@ %.2f °", cardinal, degrees)
+    }
+
+    /// `String(format:)`, except a value that rounds to zero never shows a
+    /// minus sign. The incoming data is finer than what's displayed, so a
+    /// reading near zero would otherwise flicker between "0.00" and "-0.00".
+    private func formatNumber(_ format: String, _ args: CVarArg...) -> String {
+        let s = String(format: format, arguments: args)
+        guard s.hasPrefix("-") else { return s }
+        let number = s.dropFirst().prefix { $0.isNumber || $0 == "." }
+        return number.contains { $0 != "0" && $0 != "." } ? s : String(s.dropFirst())
     }
 
     private func row(_ label: String, _ value: String) -> some View {
