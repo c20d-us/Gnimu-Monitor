@@ -35,7 +35,8 @@ import SwiftUI
 ///                       connected (-replaySpeed 4 for faster, -replayLoop to
 ///                       repeat); see ReplayCapture
 ///   -demoDevice can      with -demoMonitor, show a Gnimu-CAN with the car running
-///                       (can-waiting for one waiting for the car)
+///                       (can-waiting for one waiting for the car; can-unpaired
+///                       for one not paired with this phone, pairing open)
 ///   -startPanel vehicle  open on that panel (map, data, fixRate, gForce, level,
 ///                       capture, device or vehicle) instead of the map
 enum DemoLaunch {
@@ -140,6 +141,7 @@ enum DemoLaunch {
         switch demoDevice {
         case "can": return .demoCAN()
         case "can-waiting": return .demoCAN(waiting: true)
+        case "can-unpaired": return .demoCAN(paired: false)
         default: return .demo()
         }
     }
@@ -180,8 +182,9 @@ extension TelemetryState {
 extension BLEManager {
     /// A manager that looks connected to a Gnimu-CAN, for previews and the demo
     /// launch mode: the car running, or (`waiting`) the device up with no car
-    /// answering.
-    static func demoCAN(waiting: Bool = false) -> BLEManager {
+    /// answering. Paired with this phone, or (not `paired`) not, with pairing
+    /// open.
+    static func demoCAN(waiting: Bool = false, paired: Bool = true) -> BLEManager {
         let ble = BLEManager()
         ble.presentAs(.gnimu)
         ble.selectedDeviceName = "Gnimu-CAN 1958745094"
@@ -191,7 +194,11 @@ extension BLEManager {
         ble.gnimuSchema = GnimuSchema.parse(Data(
             #"{"v":1,"d":"Gnimu-CAN","r":20,"fill":{"vehicle":3,"power":1}}"#.utf8))
         ble.gnimuDeviceInfo = GnimuDeviceInfo.parse(Data(
-            #"{"v":1,"build":{"rev":"9c1e4a7","utc":"2026-11-10T18:22:05Z","target":"esp32c6"},"cfg":{"can_bitrate":500000,"obd_polling":true,"frame_rate_hz":20}}"#.utf8))
+            #"{"v":1,"build":{"rev":"9c1e4a7","utc":"2026-11-10T18:22:05Z","target":"esp32c6"},"cfg":{"vehicle":"obd2","can":"auto 500/250","emit_hz":20},"console":["D","E","E 10","V","P","PROFILE","S","20"],"control":["R","C","B","U","PROFILE obd2","PROFILE bmw-f87"]}"#.utf8))
+        ble.control.presentDemo(
+            commands: ble.gnimuDeviceInfo?.controlCommands ?? [],
+            status: paired ? BondStatus(isBonded: true, bondsKept: 1, maxBonds: 3)
+                           : BondStatus(isBonded: false, windowSeconds: 104, bondsKept: 0, maxBonds: 3))
         ble.streamHealth = StreamHealthReading(
             hz: 20, nominalHz: 20, arrivalJitterMs: 18.4, status: .onRate,
             sessionFrames: 2_412, sessionLost: 0)

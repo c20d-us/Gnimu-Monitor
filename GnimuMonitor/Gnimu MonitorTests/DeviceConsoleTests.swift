@@ -316,3 +316,66 @@ struct DeviceConsoleLiveTests {
         #expect(bench.console.errorMessage == nil)
     }
 }
+
+@MainActor
+struct DeviceConsoleQuietTests {
+
+    /// A console that records the replies it hands on.
+    private func quietBench() -> (Bench, () -> [String]) {
+        let bench = Bench()
+        var heard: [String] = []
+        bench.console.onReply = { command, text in heard.append("\(command): \(text)") }
+        return (bench, { heard })
+    }
+
+    @Test func aQuietReplyIsHandedOnAndNotShown() {
+        let (bench, heard) = quietBench()
+        bench.console.requestQuietly("S")
+        #expect(bench.written == ["S"])
+        bench.answer("bonded - bonding window closed, 1 of 3 bonds kept")
+        #expect(heard() == ["S: bonded - bonding window closed, 1 of 3 bonds kept"])
+        #expect(bench.console.replies.isEmpty)
+        #expect(bench.console.selected == .report)
+        #expect(bench.console.canSend)
+    }
+
+    @Test func aQuietCommandWaitsForTheOneInProgress() {
+        let (bench, heard) = quietBench()
+        bench.console.choose(.version)
+        bench.console.requestQuietly("S")
+        #expect(bench.written == ["V"])
+        bench.answer("v")
+        bench.wait(1)
+        #expect(bench.written == ["V", "S"])
+        bench.answer("not bonded - bonding window closed, 0 of 3 bonds kept")
+        #expect(heard().count == 2)
+        #expect(bench.console.replies[.version]?.text == "v")
+    }
+
+    @Test func aQuietCommandWaitsUntilAttached() {
+        let console = DeviceConsole(clock: { 0 }, schedulesWakes: false)
+        console.beginConnection(deviceName: nil)
+        var written: [String] = []
+        console.requestQuietly("S")
+        console.attach { written.append(String(decoding: $0, as: UTF8.self)) }
+        #expect(written == ["S"])
+    }
+
+    @Test func aQuietCommandThatTimesOutIsReported() {
+        let bench = Bench()
+        var failed: [String] = []
+        bench.console.onQuietFailure = { failed.append($0) }
+        bench.console.requestQuietly("S")
+        bench.wait(ConsoleSession.silenceTimeout + 0.1)
+        #expect(failed == ["S"])
+        #expect(bench.console.errorMessage == nil)
+    }
+
+    @Test func aTypedSIsShownAndHandedOn() {
+        let (bench, heard) = quietBench()
+        bench.console.send(typed: "s")
+        bench.answer("bonded - bonding window closed, 1 of 3 bonds kept")
+        #expect(heard().count == 1)
+        #expect(bench.console.replies[.custom] != nil)
+    }
+}

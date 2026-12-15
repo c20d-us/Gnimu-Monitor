@@ -109,6 +109,10 @@ class BLEManager: NSObject, ObservableObject {
     let console = DeviceConsole()
     private var consoleCharacteristic: CBCharacteristic?
 
+    /// The connected device's Control, and whether this phone is paired with it.
+    let control = GnimuControl()
+    private var controlCharacteristic: CBCharacteristic?
+
     private var cancellables = Set<AnyCancellable>()
     private let rateHistoryCapacity = 60   // ~1 sample per second
 
@@ -183,6 +187,15 @@ class BLEManager: NSObject, ObservableObject {
         // queue: .main means every delegate callback arrives on the main thread,
         // so @Published mutations are always on the main thread as SwiftUI requires.
         central = CBCentralManager(delegate: self, queue: .main)
+        // Whether this phone is paired is asked on the Console, which never
+        // brings up the pairing prompt.
+        control.askStatus = { [weak self] in self?.console.requestQuietly("S") }
+        console.onReply = { [weak self] command, text in
+            if command == "S" { self?.control.takeStatus(text) }
+        }
+        console.onQuietFailure = { [weak self] command in
+            if command == "S" { self?.control.statusFailed() }
+        }
         #if DEBUG
         if Self.logsAdvertisements { NSLog("Gnimu Monitor: advertisement logging is on") }
         #endif
@@ -291,6 +304,7 @@ class BLEManager: NSObject, ObservableObject {
     private func setNotice(_ notice: DeviceNotice) {
         dismissNotice()
         deviceNotice = notice
+        guard notice.expires else { return }
         noticeTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
             self?.dismissNotice()
         }
@@ -308,6 +322,8 @@ class BLEManager: NSObject, ObservableObject {
         gnimuDeviceInfoJSON = nil
         consoleCharacteristic = nil
         console.detach()
+        controlCharacteristic = nil
+        control.detach()
     }
 
     /// Makes the manager read as connected to a device of this protocol, for
@@ -318,7 +334,7 @@ class BLEManager: NSObject, ObservableObject {
 
     /// Whether the Device tab is offered: a RaceBox-mode device that takes
     /// commands, or any connected Gnimu-protocol device, which describes itself
-    /// even though it can't be commanded yet.
+    /// and may take commands over Control.
     var hasDevicePanel: Bool {
         supportsDeviceControl || (isConnected && deviceProtocol == .gnimu)
     }
@@ -534,6 +550,7 @@ extension BLEManager: CBCentralManagerDelegate {
         session.reset()
         clearDeviceControl()
         console.beginConnection(deviceName: selectedDeviceName)
+        control.beginConnection()
         recorder.beginSession()
         startRateTimer()
         // Ask for every protocol's service, not just the one the scan guessed,
@@ -544,6 +561,7 @@ extension BLEManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         cancelConnectTimer()
+        noticePairingRemoved(error)
         isConnecting = false
         isConnected = false
         connectedPeripheral = nil
@@ -553,6 +571,13 @@ extension BLEManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         cancelConnectTimer()
+        // A Control command that restarts the device replies first, then the
+        // link drops: say so, rather than leave it looking like a fault.
+        if let command = control.expectedDisconnect(),
+           let notice = DeviceNotice(control: command, deviceName: selectedDeviceName) {
+            setNotice(notice)
+        }
+        noticePairingRemoved(error)
         stopRateTimer()
         // Flush and file whatever was captured rather than losing the tail.
         recorder.stop()
@@ -565,6 +590,13 @@ extension BLEManager: CBCentralManagerDelegate {
         liveState = TelemetryState()
         session.reset()
         clearDeviceControl()
+    }
+
+    /// A device that forgot this phone's bond, while the phone kept its half,
+    /// refuses the encrypted link. Only the user can remove the phone's half.
+    private func noticePairingRemoved(_ error: Error?) {
+        guard let error = error as? CBError, error.code == .peerRemovedPairingInformation else { return }
+        setNotice(DeviceNotice(reason: .pairingRemoved, deviceName: selectedDeviceName))
     }
 }
 
@@ -595,7 +627,8 @@ extension BLEManager: CBPeripheralDelegate {
                         deviceProtocol.notifyCharacteristicUUIDs
                             + [DeviceProtocol.gnimuSchemaCharacteristicUUID,
                                DeviceProtocol.gnimuDeviceInfoCharacteristicUUID,
-                               DeviceProtocol.gnimuConsoleCharacteristicUUID],
+                               DeviceProtocol.gnimuConsoleCharacteristicUUID,
+                               DeviceProtocol.gnimuControlCharacteristicUUID],
                         for: service)
                 }
             case GnimuDevice.serviceUUID:
@@ -632,6 +665,13 @@ extension BLEManager: CBPeripheralDelegate {
                 // Ready for commands once notifications are confirmed on.
                 consoleCharacteristic = char
                 peripheral.setNotifyValue(true, for: char)
+            case DeviceProtocol.gnimuControlCharacteristicUUID:
+                // Not touched now: turning on its notifications is what brings
+                // up the pairing prompt, so that waits for the user.
+                controlCharacteristic = char
+                control.found { [weak peripheral] in
+                    peripheral?.setNotifyValue(true, for: char)
+                }
             default:
                 if DeviceIdentity.characteristicUUIDs.contains(char.uuid) {
                     peripheral.readValue(for: char)
@@ -649,6 +689,8 @@ extension BLEManager: CBPeripheralDelegate {
             ingest(value, from: uuid)
         } else if uuid == DeviceProtocol.gnimuConsoleCharacteristicUUID {
             console.receive(value)
+        } else if uuid == DeviceProtocol.gnimuControlCharacteristicUUID {
+            control.receive(value)
         } else if uuid == GnimuDevice.configCharacteristicUUID {
             deviceConfig = String(data: value, encoding: .utf8).flatMap { DeviceConfig(text: $0) }
         } else if uuid == DeviceProtocol.gnimuSchemaCharacteristicUUID {
@@ -658,6 +700,8 @@ extension BLEManager: CBPeripheralDelegate {
             gnimuDeviceInfo = GnimuDeviceInfo.parse(value)
             gnimuDeviceInfoJSON = value
             console.listedCommands = gnimuDeviceInfo?.consoleCommands
+            control.offersStatus = gnimuDeviceInfo?.consoleCommands?.contains("S") ?? false
+            control.listedCommands = gnimuDeviceInfo?.controlCommands
         } else {
             var identity = deviceIdentity
             if identity.record(value, for: uuid) {
@@ -669,12 +713,34 @@ extension BLEManager: CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral,
                     didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard characteristic.uuid == DeviceProtocol.gnimuConsoleCharacteristicUUID,
-              characteristic.isNotifying else { return }
-        console.attach { [weak self, weak peripheral] data in
-            guard let char = self?.consoleCharacteristic else { return }
-            peripheral?.writeValue(data, for: char, type: .withResponse)
+        switch characteristic.uuid {
+        case DeviceProtocol.gnimuConsoleCharacteristicUUID:
+            guard characteristic.isNotifying else { return }
+            console.attach { [weak self, weak peripheral] data in
+                guard let char = self?.consoleCharacteristic else { return }
+                peripheral?.writeValue(data, for: char, type: .withResponse)
+            }
+        case DeviceProtocol.gnimuControlCharacteristicUUID:
+            // Refused (Insufficient Authentication) when the user cancelled the
+            // pairing prompt or the link couldn't be encrypted.
+            if let error {
+                control.attachFailed(error)
+                return
+            }
+            guard characteristic.isNotifying else { return }
+            control.attached { [weak self, weak peripheral] data in
+                guard let char = self?.controlCharacteristic else { return }
+                peripheral?.writeValue(data, for: char, type: .withResponse)
+            }
+        default:
+            break
         }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                    didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard let error, characteristic.uuid == DeviceProtocol.gnimuControlCharacteristicUUID else { return }
+        control.writeFailed(error)
     }
 }
 

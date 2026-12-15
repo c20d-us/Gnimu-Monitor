@@ -64,39 +64,31 @@ struct ConsoleCover: ViewModifier {
 }
 #endif
 
-/// The Device panel's way into the console, shown once the device's Console is
-/// ready.
-struct ConsoleCard: View {
+/// The Device panel's way into the console.
+struct OpenConsoleButton: View {
     @ObservedObject var console: DeviceConsole
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
 
     var body: some View {
-        if console.isReady {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Diagnostics")
-                    .font(.caption)
-                    .fontWeight(.semibold)
-                Button("Open Console") {
-                    #if os(macOS)
-                    ConsoleWindowModel.shared.console = console
-                    openWindow(id: ConsoleWindow.id)
-                    #else
-                    console.isPresented = true
-                    #endif
-                }
-                .buttonStyle(.borderedProminent)
+        Button {
+            #if os(macOS)
+            ConsoleWindowModel.shared.console = console
+            openWindow(id: ConsoleWindow.id)
+            #else
+            console.isPresented = true
+            #endif
+        } label: {
+            Label("Open Console", systemImage: "terminal")
                 .frame(maxWidth: .infinity)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
         }
+        .buttonStyle(.borderedProminent)
+        .disabled(!console.isReady)
     }
 }
 
-/// The console: a button for each common command, the latest reply to each as
+/// The console: a menu of the common commands, the latest reply to each as
 /// the device wrote it, and a field for anything else.
 struct ConsoleViewer: View {
     @ObservedObject var console: DeviceConsole
@@ -189,30 +181,80 @@ struct ConsoleViewer: View {
         .accessibilityLabel("Share")
     }
 
+    /// The replies to choose from, in a menu, with Live beside it: one control
+    /// for what to look at, one for live status.
     private var commandButtons: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(console.buttons) { slotButton($0) }
-                if console.replies[.custom] != nil || console.selected == .custom {
-                    slotButton(.custom)
-                }
+        HStack(spacing: 8) {
+            replyMenu
+            Button { console.choose(console.selected == .live ? .report : console.selected) } label: {
+                Image(systemName: "arrow.clockwise")
             }
+            .buttonStyle(.bordered)
+            .disabled(!console.canSend || console.selected == .live)
+            .help("Fetch again")
+            .accessibilityLabel("Fetch again")
+            Spacer(minLength: 0)
+            if console.buttons.contains(.live) { liveButton }
         }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
+    /// The reply slots the device offers, plus Custom once something was typed.
+    private var menuSlots: [ConsoleSlot] {
+        var slots = console.buttons.filter { $0 != .live }
+        if console.replies[.custom] != nil || console.selected == .custom { slots.append(.custom) }
+        return slots
+    }
+
+    private var replyMenu: some View {
+        Menu {
+            ForEach(menuSlots) { slot in
+                Button { console.choose(slot) } label: {
+                    if slot == console.selected {
+                        Label(slot.label, systemImage: "checkmark")
+                    } else {
+                        Text(slot.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(console.selected == .live ? "Reports" : console.selected.label)
+                    .frame(minWidth: 90, alignment: .leading)
+                #if os(iOS)
+                // The Mac draws its own arrow on a menu button; iOS draws none,
+                // leaving it looking like a plain button.
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .imageScale(.small)
+                #endif
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(.bordered)
+        .fixedSize()
+        .help("Choose a report")
+        .accessibilityLabel("Report")
+        .accessibilityValue(console.selected == .live ? "None" : console.selected.label)
+    }
+
+    /// Starts live status, or stops it while it runs. Shown prominent while the
+    /// live view is up.
     @ViewBuilder
-    private func slotButton(_ slot: ConsoleSlot) -> some View {
-        if console.selected == slot {
-            let stops = slot == .live && console.isLive
-            Button(stops ? "Stop" : slot.label) { console.choose(slot) }
-                .buttonStyle(.borderedProminent)
-                .tint(stops ? .red : nil)
-                .help(stops ? "Stop live status" : slot == .live ? "Start again" : "Fetch again")
+    private var liveButton: some View {
+        let stops = console.selected == .live && console.isLive
+        if console.selected == .live {
+            Button { console.choose(.live) } label: {
+                Label(stops ? "Stop" : "Live", systemImage: stops ? "stop.fill" : "waveform.path.ecg")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(stops ? .red : nil)
+            .help(stops ? "Stop live status" : "Start again")
         } else {
-            Button(slot.label) { console.choose(slot) }
-                .buttonStyle(.bordered)
+            Button { console.choose(.live) } label: {
+                Label("Live", systemImage: "waveform.path.ecg")
+            }
+            .buttonStyle(.bordered)
+            .help("Show live status")
         }
     }
 

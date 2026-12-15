@@ -168,6 +168,15 @@ final class DeviceConsole: ObservableObject {
     /// Set when a stop is asked for before the run has started.
     private var stopsWhenStarted = false
     private var nextLineID = 0
+    /// Commands the app sends for itself (`S`), whose replies go to `onReply`
+    /// rather than a slot. They wait for the Console to be free.
+    private var quietQueue: [String] = []
+    private var quietPending: String?
+
+    /// Every reply, by command, including those sent quietly.
+    var onReply: ((_ command: String, _ text: String) -> Void)?
+    /// A quiet command that got no usable reply.
+    var onQuietFailure: ((_ command: String) -> Void)?
 
     private let clock: () -> TimeInterval
     /// False in tests, which move the clock and call `advance` themselves.
@@ -208,6 +217,7 @@ final class DeviceConsole: ObservableObject {
     func attach(write: @escaping (Data) -> Void) {
         self.write = write
         isReady = true
+        if !quietQueue.isEmpty { advance() }
     }
 
     /// The connection is gone. What was fetched stays.
@@ -220,8 +230,12 @@ final class DeviceConsole: ObservableObject {
         session.reset()
         queuedCommand = nil
         stopsWhenStarted = false
+        let unanswered = quietQueue + (quietPending.map { [$0] } ?? [])
+        quietQueue = []
+        quietPending = nil
         endBundle()
         sync()
+        for command in unanswered { onQuietFailure?(command) }
         wake?.cancel()
         wake = nil
         if interrupted { errorMessage = "Disconnected before the reply arrived." }
@@ -297,9 +311,22 @@ final class DeviceConsole: ObservableObject {
         start(command)
     }
 
+    /// Sends `command` for the app's own use, once the Console is free: its
+    /// reply goes to `onReply` and isn't shown. Not while live status runs.
+    func requestQuietly(_ command: String) {
+        guard quietPending != command, !quietQueue.contains(command) else { return }
+        quietQueue.append(command)
+        if isReady { advance() }
+    }
+
     /// Does whatever is due: gives up on a late reply, sends a waiting command.
     func advance() {
         if let event = session.expire(at: clock()) { handle([event]) }
+        if isReady, !quietQueue.isEmpty, session.pendingCommand == nil, !session.isLive,
+           bundleProgress == nil, queuedCommand == nil {
+            let command = quietQueue.removeFirst()
+            if session.request(command) { quietPending = command }
+        }
         if let data = session.dataToSend(at: clock()) { write?(data) }
         sync()
         scheduleWake()
@@ -349,10 +376,20 @@ final class DeviceConsole: ObservableObject {
         for event in events {
             switch event {
             case .reply(let command, let text):
+                onReply?(command, text)
+                if command == quietPending {
+                    quietPending = nil
+                    continue
+                }
                 let slot = ConsoleSlot.showing(command)
                 replies[slot] = ConsoleReplyRecord(command: command, text: text, date: Date())
                 continueBundle(slot: slot, command: command, text: text)
             case .failed(let command, let failure):
+                if command == quietPending {
+                    quietPending = nil
+                    onQuietFailure?(command)
+                    continue
+                }
                 endBundle()
                 queuedCommand = nil
                 stopsWhenStarted = false

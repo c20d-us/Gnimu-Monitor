@@ -106,9 +106,9 @@ nonisolated struct GnimuDeviceSummary: Equatable, Sendable {
     }
 }
 
-/// The Device panel for a Gnimu-protocol device: what it is, what firmware it
-/// runs, and how it is set up, all read-only. The protocol has no way to send a
-/// device commands yet.
+/// The Device panel for a Gnimu-protocol device: the console, pairing and
+/// Control commands when the device has them, then what it is, what firmware it
+/// runs, and how it is set up.
 struct GnimuDevicePanel: View {
     @ObservedObject var ble: BLEManager
 
@@ -121,8 +121,10 @@ struct GnimuDevicePanel: View {
         let summary = summary
         ScrollView {
             VStack(spacing: 12) {
-                // First, so it isn't below a long list of settings.
-                ConsoleCard(console: ble.console)
+                // First, so they aren't below a long list of settings.
+                DeviceAccessCard(console: ble.console, control: ble.control)
+                ControlCard(control: ble.control, recorder: ble.recorder,
+                            currentProfile: ble.gnimuDeviceInfo?.settings.first { $0.key == "vehicle" }?.value)
                 if summary.isEmpty {
                     section("Device") {
                         Text("No device information yet")

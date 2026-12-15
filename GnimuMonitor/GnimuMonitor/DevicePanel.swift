@@ -183,7 +183,7 @@ struct DevicePanel: View {
 
 /// A tinted rounded tile drawn the same on every platform. The system's
 /// bordered style renders a paler fill and smaller type on macOS than on iOS.
-private struct CommandTileStyle: ButtonStyle {
+struct CommandTileStyle: ButtonStyle {
     let tint: Color
     @Environment(\.isEnabled) private var isEnabled
 

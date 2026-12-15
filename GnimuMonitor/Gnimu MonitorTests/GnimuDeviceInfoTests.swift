@@ -60,6 +60,12 @@ struct GnimuDeviceInfoParsingTests {
         #expect(GnimuDeviceInfo.parse(data(#"{"v":1}"#))?.consoleCommands == nil)
     }
 
+    @Test func readsTheControlCommandsWhenListed() {
+        let listed = GnimuDeviceInfo.parse(data(#"{"v":1,"control":["R","C","B","U","PROFILE obd2"]}"#))
+        #expect(listed?.controlCommands == ["R", "C", "B", "U", "PROFILE obd2"])
+        #expect(GnimuDeviceInfo.parse(data(#"{"v":1}"#))?.controlCommands == nil)
+    }
+
     @Test func readsTheSpecsExample() throws {
         let info = try #require(GnimuDeviceInfo.parse(data("""
             {"v":1,

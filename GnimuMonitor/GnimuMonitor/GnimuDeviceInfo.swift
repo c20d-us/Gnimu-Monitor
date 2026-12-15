@@ -80,6 +80,9 @@ nonisolated struct GnimuDeviceInfo: Equatable, Sendable {
     let settings: [Setting]
     /// The commands the device's Console accepts. Nil if it doesn't say.
     var consoleCommands: [String]?
+    /// The commands its Control accepts, each as it is sent (`"PROFILE obd2"`).
+    /// Nil when the device has no Control.
+    var controlCommands: [String]?
 
     static func parse(_ data: Data) -> GnimuDeviceInfo? {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -95,7 +98,8 @@ nonisolated struct GnimuDeviceInfo: Equatable, Sendable {
         }
         settings.sort { $0.key < $1.key }
         return GnimuDeviceInfo(version: version, build: build, settings: settings,
-                               consoleCommands: json["console"] as? [String])
+                               consoleCommands: json["console"] as? [String],
+                               controlCommands: json["control"] as? [String])
     }
 
     /// A setting as it would be shown. The spec allows strings, numbers and booleans.

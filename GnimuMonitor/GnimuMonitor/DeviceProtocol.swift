@@ -51,6 +51,8 @@ nonisolated enum DeviceProtocol: String, CaseIterable {
     static let gnimuDeviceInfoCharacteristicUUID = CBUUID(string: "6D0ADFEF-8218-488A-A5F9-1BA05F422C22")
     /// Optional: text commands that report, with replies notified back.
     static let gnimuConsoleCharacteristicUUID = CBUUID(string: "10C6CA42-2889-4C3E-AA00-25211918EC8F")
+    /// Commands that change the device; needs a bonded, encrypted link.
+    static let gnimuControlCharacteristicUUID = CBUUID(string: "4A645EA2-AA0C-4854-9C5D-E8C60B38A3B1")
 
     /// The protocol's name as the device picker shows it.
     var displayName: String {

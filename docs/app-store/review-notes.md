@@ -17,7 +17,7 @@ The app shows the data live and can record the stream to a file for analysis. Fo
 - A screen recording of the app connected to a Gnimu-CAN, showing each panel (Vehicle, Stream, Device, Capture) and the diagnostics console: [VIDEO LINK]
 - [If you can ship a device to Apple: shipping details.]
 
-**Device control.** On a Gnimu that supports it, the Device panel can re-zero the IMU, restart the device and shut it down. The diagnostics console on a Gnimu-CAN only requests reports from the device; the device refuses commands that would change it. The app sends nothing to the car itself.
+**Device control.** On a Gnimu that supports it, the Device panel can re-zero the IMU, restart the device and shut it down. The diagnostics console on a Gnimu-CAN only requests reports from the device; the device refuses commands that would change it. Commands that change a Gnimu-CAN (restart, clear counters, manage pairings, choose a vehicle profile) need the phone to be paired with the device first. The system's Bluetooth pairing prompt appears only when the user taps Pair in the Device panel, never just from connecting. The app sends nothing to the car itself.
 
 **No account or login.** The app has no accounts, purchases, ads, tracking or network features of its own.
 

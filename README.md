@@ -58,7 +58,7 @@ Tap or click the speed to switch between MPH and KPH.
 - **Level:** a bubble level for mounting the device, driven by the IMU, with pitch and roll readouts. The bubble turns green when the device is within half a degree of level.
 - **G-Force (iPhone):** a lateral and longitudinal g meter with the current magnitude.
 - **Capture:** record the stream, and see the result. See below.
-- **Device:** what the device reports about itself. A Gnimu also takes [three commands](#device-configuration-and-commands); a Gnimu-protocol device may offer a [diagnostics console](#diagnostics-console).
+- **Device:** what the device reports about itself. A Gnimu also takes [three commands](#device-configuration-and-commands); a Gnimu-protocol device may offer a [diagnostics console](#diagnostics-console) and [Control](#pairing-and-control).
 
 ## Device configuration and commands
 
@@ -72,7 +72,7 @@ All three commands are disabled while a capture is recording, since each would d
 
 ## Gnimu-protocol devices
 
-A device that speaks the Gnimu protocol, such as Gnimu-CAN, always has a **Device** panel. It is read-only, and shows what the device reports about itself:
+A device that speaks the Gnimu protocol, such as Gnimu-CAN, always has a **Device** panel. At the top are the [console](#diagnostics-console) and, on a device with Control, [pairing and Control](#pairing-and-control). Below them it shows what the device reports about itself:
 
 - **Device:** product, manufacturer, model, serial number and hardware.
 - **Firmware:** version, build revision, build time and target board.
@@ -83,9 +83,9 @@ A device that speaks the Gnimu protocol, such as Gnimu-CAN, always has a **Devic
 
 A Gnimu-protocol device with a [Console](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#console) can report on itself over Bluetooth. Choose **Open Console** at the top of the **Device** panel. It covers the screen on iPhone and iPad, and opens in its own window on the Mac. The console only reads: a device refuses any command that would change it.
 
-The buttons shown are the ones the device says it accepts:
+Pick a report from the menu at the top left; the menu lists the ones the device says it accepts. **Live** sits at the right, when the device offers it:
 
-| Button | Command | What comes back |
+| Choice | Command | What comes back |
 |---|---|---|
 | **Report** | `D` | The diagnostics report |
 | **Events** | `E` | The device's event log |
@@ -93,14 +93,42 @@ The buttons shown are the ones the device says it accepts:
 | **App Setup** | `P` | How to set up another app to read the device |
 | **Live** | a number | A status line about once a second |
 
-- **Replies** are shown as the device wrote them, and scroll both ways so tables stay aligned. Each button keeps its latest reply. Choose the selected button again to fetch a fresh one.
-- **Live** asks for 60 lines, which wrap, and turns into **Stop** while they arrive. The latest 300 lines are kept. Choosing another view, sending a command or closing the console stops it.
+- **Replies** are shown as the device wrote them, and scroll both ways so tables stay aligned. Each report keeps its latest reply; it is fetched the first time you pick it. The ↻ button beside the menu fetches a fresh one.
+- **Live** asks for 60 lines, which wrap, and turns into **Stop** while they arrive. The latest 300 lines are kept. Picking a report, sending a command or closing the console stops it.
 - **Command field:** anything else can be typed, such as `E 20` for the last 20 events, or `300` for a longer live run (`0` stops it). Replies to other commands appear under **Custom**. What a command does is up to the device.
 - **Copy** acts on what's on screen.
 - **Share** offers **This Reply**, what's on screen, or **All Reports**. All Reports fetches the version, app setup, report and event log, then shows **Share File**: one text file holding all four, with the time, device name, firmware version and app version.
 - **After a disconnect**, what was fetched stays readable and shareable. Connecting again starts afresh.
 
 Console replies, including shared files, can contain the device's ID. Check them before posting them publicly. They aren't saved in captures.
+
+## Pairing and Control
+
+A Gnimu-protocol device may also have [Control](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#control): commands that change it, such as restarting it. Control works only with a phone (or Mac) that is paired with the device, so a stranger in range can't use it. Reading the data needs no pairing, and the app never brings up a pairing prompt unless you ask it to.
+
+**Pairing.** On connecting, the Monitor asks the device's console whether this phone is paired (the console's `S`, which never prompts). The top card of the **Device** panel says what it found:
+
+- **Paired:** the **Control** card appears below.
+- **Not paired, pairing open:** tap **Pair** beside **Open Console**, then **Pair** in the system's prompt. The card counts down the time left. A device with no pairings is open for 2 minutes after it starts.
+- **Not paired, pairing closed:** on a phone, iPad or Mac already paired with the device, use **Pair Another Device**, then pair this one within 2 minutes. If nothing is paired yet, restart the device instead.
+- **No room:** a device keeps a few pairings (three on Gnimu-CAN). On a paired device, use **Forget Other Devices** first.
+
+The card checks again by itself after pairing, after Pair Another Device or Forget Other Devices, and when pairing closes. Pairing uses one tap and no PIN.
+
+**Control.** The Control card shows the commands the device lists:
+
+| Button | Command | What it does |
+|---|---|---|
+| **Restart** | `R` | Restarts the device, after you confirm. The connection drops; the device list says why. |
+| **Turn Off** | `O` | Turns off a device that has a switch, after you confirm |
+| **Clear Counters** | `C` | Resets the statistics, so the next diagnostics report covers only what happens from now on |
+| **Pair Another Device** | `B` | Opens pairing for 2 minutes, for one more phone, iPad or Mac. Disconnect this one, then pair the other. |
+| **Forget Other Devices** | `U` | Forgets every paired phone, iPad or Mac except this one, after you confirm |
+| **Vehicle Profile** menu | `PROFILE <name>` | Binds a vehicle profile to the car the device is plugged into, after you confirm. The device restarts if the binding changes; `obd2` clears it. |
+
+Restart, Turn Off and Vehicle Profile are disabled while a capture is recording. The device refuses a command it can't carry out, such as a profile when no car is found, and the card says why.
+
+**A forgotten phone.** When a device forgets a phone (Forget Other Devices, or clearing pairings on the device), that phone still has its half of the pairing, and the device refuses its connection. The device list then says to remove the device in the phone's Bluetooth settings (Forget This Device; on a Mac, remove it in System Settings → Bluetooth), and pair again. The other way round, if you forget the device on the phone, the device still lists the pairing until the next Control command: the system offers to pair again, and the Monitor asks you to pair while pairing is open.
 
 ## Capture and analysis
 
