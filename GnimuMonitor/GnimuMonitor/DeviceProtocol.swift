@@ -31,7 +31,7 @@ nonisolated enum DeviceProtocol: String, CaseIterable {
     var serviceUUID: CBUUID {
         switch self {
         case .raceBox: return CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
-        case .gnimu: return CBUUID(string: "9074BEB4-2F1A-4B5F-9818-FE2D2277EF05")
+        case .gnimu: return CBUUID(string: GnimuFrameV1.serviceUUID)
         }
     }
 
@@ -44,15 +44,17 @@ nonisolated enum DeviceProtocol: String, CaseIterable {
         }
     }
 
+    // The Gnimu service's UUIDs come from the protocol's own layout
+    // (GnimuFrame/LayoutV1.swift).
     /// The Gnimu protocol frame characteristic (v1).
-    static let gnimuFrameCharacteristicUUID = CBUUID(string: "0752D3C3-CEAF-462F-A944-BCC06C57284B")
+    static let gnimuFrameCharacteristicUUID = CBUUID(string: GnimuFrameV1.frameUUID)
     /// Readable once after connecting: what the device fills, and how it is set up.
-    static let gnimuSchemaCharacteristicUUID = CBUUID(string: "1C9B3945-10EB-4FD0-A5A4-B9D80842380D")
-    static let gnimuDeviceInfoCharacteristicUUID = CBUUID(string: "6D0ADFEF-8218-488A-A5F9-1BA05F422C22")
+    static let gnimuSchemaCharacteristicUUID = CBUUID(string: GnimuFrameV1.schemaUUID)
+    static let gnimuDeviceInfoCharacteristicUUID = CBUUID(string: GnimuFrameV1.deviceInfoUUID)
     /// Optional: text commands that report, with replies notified back.
-    static let gnimuConsoleCharacteristicUUID = CBUUID(string: "10C6CA42-2889-4C3E-AA00-25211918EC8F")
+    static let gnimuConsoleCharacteristicUUID = CBUUID(string: GnimuFrameV1.consoleUUID)
     /// Commands that change the device; needs a bonded, encrypted link.
-    static let gnimuControlCharacteristicUUID = CBUUID(string: "4A645EA2-AA0C-4854-9C5D-E8C60B38A3B1")
+    static let gnimuControlCharacteristicUUID = CBUUID(string: GnimuFrameV1.controlUUID)
 
     /// The protocol's name as the device picker shows it.
     var displayName: String {
