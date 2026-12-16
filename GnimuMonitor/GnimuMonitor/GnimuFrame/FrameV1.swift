@@ -1,4 +1,4 @@
-// Copied from Gnimu-protocol 40873fa (spec v1) by scripts/update-gnimu-frame.sh.
+// Copied from Gnimu-protocol 6cd98da (spec v1) by scripts/update-gnimu-frame.sh.
 // Don't edit here: change the protocol repo and copy again.
 // Gnimu protocol - one telemetry frame for the Gnimu family
 // Copyright 2026 Chris Halstead
