@@ -66,7 +66,8 @@ struct IdentificationTests {
     }
 
     @Test func aDeviceAdvertisingBothServicesIsReadAsRaceBox() {
-        // Not a case that exists today. Pinned so a change to it is deliberate.
+        // A RaceBox-mode device carries the Gnimu service too, but doesn't
+        // advertise it. If one ever did, the Nordic UART service still decides.
         #expect(DeviceProtocol.identify(name: nil, advertisedServices: [gnimuService, nordicUART])?.deviceProtocol
                 == .raceBox)
     }
@@ -101,6 +102,26 @@ struct ResolutionTests {
     @Test func theServicesAConnectedDeviceExposesSettleItsProtocol() {
         #expect(DeviceProtocol.resolve(discoveredServices: [gnimuService, deviceInformation]) == .gnimu)
         #expect(DeviceProtocol.resolve(discoveredServices: [nordicUART, deviceInformation]) == .raceBox)
+    }
+
+    @Test func aRaceBoxModeDeviceCarryingTheGnimuServiceIsRaceBox() {
+        // RaceBox builds carry the Gnimu service, without Frame and Schema, for
+        // Device info, Console and Control. The order of the cases mustn't matter.
+        #expect(DeviceProtocol.resolve(discoveredServices: [gnimuService, nordicUART, deviceInformation])
+                == .raceBox)
+        #expect(DeviceProtocol.resolve(discoveredServices: [nordicUART, gnimuService]) == .raceBox)
+    }
+
+    @Test func aRaceBoxModeDeviceSkipsFrameAndSchema() {
+        let raceBox = DeviceProtocol.raceBox.gnimuServiceCharacteristicUUIDs
+        #expect(!raceBox.contains(DeviceProtocol.gnimuFrameCharacteristicUUID))
+        #expect(!raceBox.contains(DeviceProtocol.gnimuSchemaCharacteristicUUID))
+        #expect(raceBox.contains(DeviceProtocol.gnimuDeviceInfoCharacteristicUUID))
+        #expect(raceBox.contains(DeviceProtocol.gnimuConsoleCharacteristicUUID))
+        #expect(raceBox.contains(DeviceProtocol.gnimuControlCharacteristicUUID))
+        let gnimu = DeviceProtocol.gnimu.gnimuServiceCharacteristicUUIDs
+        #expect(gnimu.contains(DeviceProtocol.gnimuFrameCharacteristicUUID))
+        #expect(gnimu.contains(DeviceProtocol.gnimuSchemaCharacteristicUUID))
     }
 
     @Test func aDeviceWithNoKnownServiceHasNoProtocol() {

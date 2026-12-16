@@ -16,9 +16,9 @@
 
 import SwiftUI
 
-/// What a Gnimu-protocol device says about itself, arranged as the sections the
-/// Device panel shows. Built from what the Monitor read after connecting (the
-/// Device Information Service, the Schema and the Device info), so it is plain
+/// What a Gnimu device says about itself, arranged as the sections the Device
+/// panel shows. Built from what the Monitor read after connecting (the Device
+/// Information Service, the Schema and the Device info), so it is plain
 /// data and can be checked without a device. A section with nothing to say is
 /// left out, and so is a row the device didn't report.
 nonisolated struct GnimuDeviceSummary: Equatable, Sendable {
@@ -36,8 +36,14 @@ nonisolated struct GnimuDeviceSummary: Equatable, Sendable {
 
     var isEmpty: Bool { sections.isEmpty }
 
-    init(identity: DeviceIdentity, schema: GnimuSchema?, info: GnimuDeviceInfo?) {
+    /// `deviceProtocol` is the mode the device is in. In RaceBox mode its
+    /// Device Information Service carries RaceBox's own firmware and hardware
+    /// revisions, for RaceBox apps, so those two are left out: the Device info
+    /// says what the firmware really is.
+    init(identity: DeviceIdentity, schema: GnimuSchema?, info: GnimuDeviceInfo?,
+         deviceProtocol: DeviceProtocol = .gnimu) {
         var sections: [Section] = []
+        let ownRevisions = deviceProtocol == .gnimu
 
         func rows(_ pairs: [(String, String?)]) -> [Row] {
             pairs.compactMap { label, value in
@@ -55,11 +61,12 @@ nonisolated struct GnimuDeviceSummary: Equatable, Sendable {
             ("Manufacturer", identity.manufacturer),
             ("Model", identity.model),
             ("Serial Number", identity.serial),
-            ("Hardware", identity.hardware),
+            ("Hardware", ownRevisions ? identity.hardware : nil),
+            ("Protocol", deviceProtocol == .raceBox ? "RaceBox" : nil),
         ])
 
         add("Firmware", [
-            ("Version", identity.firmware),
+            ("Version", ownRevisions ? identity.firmware : nil),
             ("Build Revision", info?.build.revision),
             ("Build Time (UTC)", info?.build.utc),
             ("Target", info?.build.target),
@@ -106,25 +113,23 @@ nonisolated struct GnimuDeviceSummary: Equatable, Sendable {
     }
 }
 
-/// The Device panel for a Gnimu-protocol device: the console, pairing and
-/// Control commands when the device has them, then what it is, what firmware it
-/// runs, and how it is set up.
+/// The Device panel for a Gnimu device, in either protocol: the console when the
+/// device has one, then what it is, what firmware it runs, and how it is set
+/// up. Pairing and Control have their own panel (see `ControlPanel`).
 struct GnimuDevicePanel: View {
     @ObservedObject var ble: BLEManager
 
     private var summary: GnimuDeviceSummary {
         GnimuDeviceSummary(identity: ble.deviceIdentity, schema: ble.gnimuSchema,
-                           info: ble.gnimuDeviceInfo)
+                           info: ble.gnimuDeviceInfo, deviceProtocol: ble.deviceProtocol)
     }
 
     var body: some View {
         let summary = summary
         ScrollView {
             VStack(spacing: 12) {
-                // First, so they aren't below a long list of settings.
-                DeviceAccessCard(console: ble.console, control: ble.control)
-                ControlCard(control: ble.control, recorder: ble.recorder,
-                            currentProfile: ble.gnimuDeviceInfo?.settings.first { $0.key == "vehicle" }?.value)
+                // First, so it isn't below a long list of settings.
+                DiagnosticsCard(console: ble.console)
                 if summary.isEmpty {
                     section("Device") {
                         Text("No device information yet")
@@ -181,15 +186,13 @@ struct GnimuDevicePanel: View {
     }
 }
 
-/// The Device tab's content: the panel that fits the connected device.
+/// The Device tab's content. Both modes carry the Gnimu service, so it is the
+/// same panel for either; a RaceBox-mode device has no Schema, so its summary
+/// simply leaves out what the Schema would say.
 struct DeviceTab: View {
     @ObservedObject var ble: BLEManager
 
     var body: some View {
-        if ble.deviceProtocol == .gnimu {
-            GnimuDevicePanel(ble: ble)
-        } else {
-            DevicePanel(ble: ble, recorder: ble.recorder)
-        }
+        GnimuDevicePanel(ble: ble)
     }
 }

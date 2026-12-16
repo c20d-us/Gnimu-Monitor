@@ -37,8 +37,8 @@ import SwiftUI
 ///   -demoDevice can      with -demoMonitor, show a Gnimu-CAN with the car running
 ///                       (can-waiting for one waiting for the car; can-unpaired
 ///                       for one not paired with this phone, pairing open)
-///   -startPanel vehicle  open on that panel (map, data, fixRate, gForce, level,
-///                       capture, device or vehicle) instead of the map
+///   -startPanel vehicle  open on that panel (map, data, fixRate, streamHealth,
+///                       capture, device, control or vehicle) instead of the map
 enum DemoLaunch {
     static var isDemo: Bool { CommandLine.arguments.contains("-demoMonitor") }
 
@@ -134,7 +134,7 @@ enum DemoLaunch {
         if CommandLine.arguments.contains("-demoNotice") {
             // The picker as it looks just after a restart command.
             let ble = BLEManager()
-            ble.deviceNotice = DeviceNotice(command: .restart, deviceName: "Gnimu-RB 1120954722")
+            ble.deviceNotice = DeviceNotice(reason: .restart, deviceName: "Gnimu-RB 1120954722")
             return ble
         }
         guard isDemo else { return BLEManager() }
@@ -154,17 +154,15 @@ extension BLEManager {
         let ble = BLEManager()
         ble.selectedDeviceName = "Gnimu-RB 1120954722"
         ble.telemetry = .demo
-        ble.supportsDeviceControl = true
-        ble.deviceConfig = DeviceConfig(text: """
-            BUILD,version=2.0.0,revision=48c22c7e04c5,dirty=0,utc=2026-10-14T21:04:57Z,target=nrf52840
-            Device ID: 1120954722
-            GNSS clock: 192 MHz
-            Config: board nrf52840, wiring V2
-            Config: GNSS GPS+Galileo, 20 Hz, automotive, min elevation 5°
-            Config: IMU axes X=+x Y=+y Z=+z, smoothing accel 0.33 gyro 0.33
-            Config: BLE RaceBox, name "Gnimu-RB 1120954722", TX power -12 dBm
-            Config: battery cutoff 3.30V, critical 3.35V, warning 3.40V, 100% at 4.10V, charged at 4.10V
-            """)
+        // A RaceBox-mode Gnimu carries the Gnimu service without Frame and
+        // Schema: Device info, Console and Control.
+        ble.deviceIdentity = DeviceIdentity(manufacturer: "Gnimu Labs", model: "Gnimu-RB", serial: "1120954722",
+                                            firmware: "3.3", hardware: "1")
+        ble.gnimuDeviceInfo = GnimuDeviceInfo.parse(Data(
+            #"{"v":1,"build":{"rev":"48c22c7e04c5","utc":"2026-12-15T21:04:57Z","target":"nrf52840"},"cfg":{"hardware":"V2","gnss":"GPS+Galileo","nav_hz":20,"dyn_model":"automotive","min_elev":5,"imu_axes":"X=+x Y=+y Z=+z","accel_alpha":0.33,"gyro_alpha":0.33,"tx_dbm":-12,"batt_cutoff_v":3.30,"batt_critical_v":3.35,"batt_warn_v":3.40,"batt_full_v":4.10,"batt_charged_v":4.10},"console":["D","E","E 10","V","P","S","20"],"control":["R","O","C","B","U","T","G"]}"#.utf8))
+        ble.hasGnimuService = true
+        ble.control.presentDemo(commands: ble.gnimuDeviceInfo?.controlCommands ?? [],
+                                status: BondStatus(isBonded: true, bondsKept: 1, maxBonds: 3))
         ble.isConnected = true
         return ble
     }

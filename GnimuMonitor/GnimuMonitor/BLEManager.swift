@@ -76,9 +76,6 @@ class BLEManager: NSObject, ObservableObject {
 
     private var central: CBCentralManager!
     private var connectedPeripheral: CBPeripheral?
-    /// Where commands are written, once discovered on the connected device.
-    private var commandCharacteristic: CBCharacteristic?
-    private var configCharacteristic: CBCharacteristic?
     private var session = DeviceProtocol.raceBox.makeSession()
     private var lastUIUpdate: Date = .distantPast
     private let uiUpdateInterval: TimeInterval = 0.1
@@ -141,10 +138,10 @@ class BLEManager: NSObject, ObservableObject {
     private var channelTracker = ChannelChangeTracker()
     @Published var centralStateDescription = "Initializing…"
 
-    /// True once the connected device is found to offer the configuration
-    /// characteristic and a way to take commands: that is, newer Gnimu
-    /// firmware. The Device panel appears only then.
-    @Published var supportsDeviceControl = false
+    /// True once the connected device is found to carry the Gnimu service's
+    /// Device info or Console: any Gnimu-protocol device, and a Gnimu in
+    /// RaceBox mode on current firmware. The Device panel appears only then.
+    @Published var hasGnimuService = false
 
     /// What the device says about itself, read once after connecting. The
     /// identity comes from the standard Device Information Service; the schema
@@ -165,9 +162,6 @@ class BLEManager: NSObject, ObservableObject {
         CapturedDeviceInfo(identity: deviceIdentity, schemaJSON: gnimuSchemaJSON,
                            infoJSON: gnimuDeviceInfoJSON)
     }
-    /// The device's configuration text, parsed. Nil until the read returns.
-    @Published var deviceConfig: DeviceConfig?
-
     /// Why the connection just ended, when the app caused it on purpose. The
     /// picker shows it so a restart or shutdown doesn't look like a crash.
     @Published var deviceNotice: DeviceNotice?
@@ -190,6 +184,11 @@ class BLEManager: NSObject, ObservableObject {
         // Whether this phone is paired is asked on the Console, which never
         // brings up the pairing prompt.
         control.askStatus = { [weak self] in self?.console.requestQuietly("S") }
+        // The Control tab comes and goes with what Control has found, so a
+        // view watching the manager has to hear of it.
+        control.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         console.onReply = { [weak self] command, text in
             if command == "S" { self?.control.takeStatus(text) }
         }
@@ -283,16 +282,6 @@ class BLEManager: NSObject, ObservableObject {
         central.cancelPeripheralConnection(p)
     }
 
-    /// Sends a command to the device. Written without response: the device
-    /// never replies, and a restart or shutdown simply drops the connection.
-    func send(_ command: DeviceCommand) {
-        guard let p = connectedPeripheral, let char = commandCharacteristic else { return }
-        if command.dropsConnection {
-            setNotice(DeviceNotice(command: command, deviceName: selectedDeviceName))
-        }
-        p.writeValue(command.frame, for: char, type: .withoutResponse)
-    }
-
     func dismissNotice() {
         noticeTimer?.invalidate()
         noticeTimer = nil
@@ -311,10 +300,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func clearDeviceControl() {
-        commandCharacteristic = nil
-        configCharacteristic = nil
-        supportsDeviceControl = false
-        deviceConfig = nil
+        hasGnimuService = false
         deviceIdentity = DeviceIdentity()
         gnimuSchema = nil
         gnimuDeviceInfo = nil
@@ -332,15 +318,19 @@ class BLEManager: NSObject, ObservableObject {
         self.deviceProtocol = deviceProtocol
     }
 
-    /// Whether the Device tab is offered: a RaceBox-mode device that takes
-    /// commands, or any connected Gnimu-protocol device, which describes itself
-    /// and may take commands over Control.
+    /// Whether the Device tab is offered: a connected device that carries the
+    /// Gnimu service's Device info or Console, in either protocol. A
+    /// Gnimu-protocol device always has the panel (it describes itself through
+    /// the Device Information Service and Schema too), even before its
+    /// characteristics are found.
     var hasDevicePanel: Bool {
-        supportsDeviceControl || (isConnected && deviceProtocol == .gnimu)
+        isConnected && (hasGnimuService || deviceProtocol == .gnimu)
     }
 
-    private func updateDeviceControlSupport() {
-        supportsDeviceControl = commandCharacteristic != nil && configCharacteristic != nil
+    /// Whether the Control tab is offered: a connected device with Control that
+    /// lists commands. Shown before pairing too, since it is where pairing is done.
+    var hasControlPanel: Bool {
+        isConnected && control.isAvailable
     }
 
     private func cancelConnectTimer() {
@@ -555,8 +545,7 @@ extension BLEManager: CBCentralManagerDelegate {
         startRateTimer()
         // Ask for every protocol's service, not just the one the scan guessed,
         // so the right one is found even if the guess was wrong.
-        peripheral.discoverServices(DeviceProtocol.allServiceUUIDs
-                                    + [GnimuDevice.serviceUUID, DeviceIdentity.serviceUUID])
+        peripheral.discoverServices(DeviceProtocol.allServiceUUIDs + [DeviceIdentity.serviceUUID])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -616,23 +605,12 @@ extension BLEManager: CBPeripheralDelegate {
 
         for service in services {
             switch service.uuid {
-            case deviceProtocol.serviceUUID:
-                switch deviceProtocol {
-                case .raceBox:
-                    peripheral.discoverCharacteristics(
-                        deviceProtocol.notifyCharacteristicUUIDs + [GnimuDevice.commandCharacteristicUUID],
-                        for: service)
-                case .gnimu:
-                    peripheral.discoverCharacteristics(
-                        deviceProtocol.notifyCharacteristicUUIDs
-                            + [DeviceProtocol.gnimuSchemaCharacteristicUUID,
-                               DeviceProtocol.gnimuDeviceInfoCharacteristicUUID,
-                               DeviceProtocol.gnimuConsoleCharacteristicUUID,
-                               DeviceProtocol.gnimuControlCharacteristicUUID],
-                        for: service)
-                }
-            case GnimuDevice.serviceUUID:
-                peripheral.discoverCharacteristics([GnimuDevice.configCharacteristicUUID], for: service)
+            case DeviceProtocol.gnimu.serviceUUID:
+                // Present in both modes: a RaceBox-mode device carries it
+                // without Frame and Schema, for Device info, Console and Control.
+                peripheral.discoverCharacteristics(deviceProtocol.gnimuServiceCharacteristicUUIDs, for: service)
+            case DeviceProtocol.raceBox.serviceUUID where deviceProtocol == .raceBox:
+                peripheral.discoverCharacteristics(deviceProtocol.notifyCharacteristicUUIDs, for: service)
             case DeviceIdentity.serviceUUID:
                 peripheral.discoverCharacteristics(DeviceIdentity.characteristicUUIDs, for: service)
             default:
@@ -650,19 +628,17 @@ extension BLEManager: CBPeripheralDelegate {
                 continue
             }
             switch char.uuid {
-            case GnimuDevice.commandCharacteristicUUID:
-                commandCharacteristic = char
-            case GnimuDevice.configCharacteristicUUID:
-                configCharacteristic = char
-                // Fixed at boot, so one read is enough.
+            case DeviceProtocol.gnimuSchemaCharacteristicUUID:
+                // Describes the device as set up, and doesn't change while
+                // connected: one read.
                 peripheral.readValue(for: char)
-            case DeviceProtocol.gnimuSchemaCharacteristicUUID,
-                 DeviceProtocol.gnimuDeviceInfoCharacteristicUUID:
-                // Both describe the device as set up, and don't change while
-                // connected: one read each.
+            case DeviceProtocol.gnimuDeviceInfoCharacteristicUUID:
+                // Likewise fixed while connected.
+                hasGnimuService = true
                 peripheral.readValue(for: char)
             case DeviceProtocol.gnimuConsoleCharacteristicUUID:
                 // Ready for commands once notifications are confirmed on.
+                hasGnimuService = true
                 consoleCharacteristic = char
                 peripheral.setNotifyValue(true, for: char)
             case DeviceProtocol.gnimuControlCharacteristicUUID:
@@ -678,7 +654,6 @@ extension BLEManager: CBPeripheralDelegate {
                 }
             }
         }
-        updateDeviceControlSupport()
     }
 
     func peripheral(_ peripheral: CBPeripheral,
@@ -691,8 +666,6 @@ extension BLEManager: CBPeripheralDelegate {
             console.receive(value)
         } else if uuid == DeviceProtocol.gnimuControlCharacteristicUUID {
             control.receive(value)
-        } else if uuid == GnimuDevice.configCharacteristicUUID {
-            deviceConfig = String(data: value, encoding: .utf8).flatMap { DeviceConfig(text: $0) }
         } else if uuid == DeviceProtocol.gnimuSchemaCharacteristicUUID {
             gnimuSchema = GnimuSchema.parse(value)
             gnimuSchemaJSON = value
@@ -706,7 +679,8 @@ extension BLEManager: CBPeripheralDelegate {
             var identity = deviceIdentity
             if identity.record(value, for: uuid) {
                 deviceIdentity = identity
-                console.firmware = identity.firmware
+                // In RaceBox mode the revision is RaceBox's, for RaceBox apps.
+                if deviceProtocol == .gnimu { console.firmware = identity.firmware }
             }
         }
     }

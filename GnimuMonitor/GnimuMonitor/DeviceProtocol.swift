@@ -131,7 +131,7 @@ nonisolated enum DeviceProtocol: String, CaseIterable {
     /// reads. The advertised service is the reliable signal, so it is tried
     /// first, for every protocol, before the name is looked at.
     static func identify(name: String?, advertisedServices: [CBUUID]) -> Identification? {
-        for proto in allCases where advertisedServices.contains(proto.serviceUUID) {
+        if let proto = resolve(discoveredServices: advertisedServices) {
             return Identification(deviceProtocol: proto, isConfirmed: true)
         }
         guard let name else { return nil }
@@ -143,8 +143,29 @@ nonisolated enum DeviceProtocol: String, CaseIterable {
 
     /// The protocol of a connected device, from the services it exposes. This is
     /// final, over anything the scan or the name suggested.
+    ///
+    /// A device in RaceBox mode also carries the Gnimu service (without Frame
+    /// and Schema) for Device info, Console and Control, so the Gnimu service
+    /// alone doesn't mean the Gnimu protocol: the Nordic UART service means
+    /// RaceBox whatever else is there, and only the Gnimu service on its own
+    /// means Gnimu.
     static func resolve(discoveredServices: [CBUUID]) -> DeviceProtocol? {
-        allCases.first { discoveredServices.contains($0.serviceUUID) }
+        if discoveredServices.contains(DeviceProtocol.raceBox.serviceUUID) { return .raceBox }
+        if discoveredServices.contains(DeviceProtocol.gnimu.serviceUUID) { return .gnimu }
+        return nil
+    }
+
+    /// The characteristics of the Gnimu service to discover on a device of
+    /// this protocol. A Gnimu-protocol device has all of them; a RaceBox-mode
+    /// device carries the service without Frame and Schema.
+    var gnimuServiceCharacteristicUUIDs: [CBUUID] {
+        let shared = [Self.gnimuDeviceInfoCharacteristicUUID,
+                      Self.gnimuConsoleCharacteristicUUID,
+                      Self.gnimuControlCharacteristicUUID]
+        switch self {
+        case .raceBox: return shared
+        case .gnimu: return [Self.gnimuFrameCharacteristicUUID, Self.gnimuSchemaCharacteristicUUID] + shared
+        }
     }
 
     /// Every protocol's service, so a connection can look for all of them and

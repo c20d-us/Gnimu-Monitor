@@ -33,11 +33,11 @@ Once connected, the screen shows what the device provides. A device with GNSS ge
 
 | Layout | Arrangement | Panels for Gnimu | Panels for Gnimu-CAN |
 |---|---|---|---|
-| **Wide** (Mac, iPad landscape) | Main area on the left. On the right, a glance box above a switchable panel, with buttons below. | Map as the main area. **Data**, **Fix Rate**, **Level**, **Device**, **Capture** | Vehicle as the main area. **Stream**, **Device**, **Capture** |
+| **Wide** (Mac, iPad landscape) | Main area on the left. On the right, a glance box above a switchable panel, with buttons below. | Map as the main area. **Data**, **Fix Rate**, **Device**, **Control**, **Capture** | Vehicle as the main area. **Stream**, **Device**, **Control**, **Capture** |
 | **Stacked** (iPad portrait, or a window too narrow for two columns) | Main area across the top, then the glance box, the switchable panel and the same buttons. | As above | As above |
-| **Deck** (iPhone, and small iPad windows) | The glance box stays at the top, above a row of swipeable pages. | **Map**, **Data**, **Fix Rate**, **G-Force**, **Level**, **Device**, **Capture** | **Vehicle**, **Stream**, **Device**, **Capture** |
+| **Deck** (iPhone, and small iPad windows) | The glance box stays at the top, above a row of swipeable pages. | **Map**, **Data**, **Fix Rate**, **Device**, **Control**, **Capture** | **Vehicle**, **Stream**, **Device**, **Control**, **Capture** |
 
-A Gnimu running RaceBox-protocol firmware shows **Device** only if the firmware supports it (see [below](#device-configuration-and-commands)). The G-Force meter exists only in the deck.
+A Gnimu running RaceBox-protocol firmware shows **Device** and **Control** only on current firmware, which carries the Gnimu service alongside RaceBox's (see [below](#the-device-panel)). **Control** appears for a device that has Control.
 
 Disconnecting returns to the picker. On iPhone and iPad the screen stays awake while connected, and the connection is dropped when the app goes to the background.
 
@@ -55,33 +55,24 @@ Tap or click the speed to switch between MPH and KPH.
 - **Data:** the position and motion fields, grouped as Position (latitude, longitude, altitude, horizontal and vertical accuracy), Motion (ground speed, speed accuracy, heading, heading accuracy), IMU (lateral, longitudinal and vertical acceleration, roll, pitch and yaw rates) and Time (UTC date and time, GNSS time of week where the device reports it, time accuracy).
 - **Fix Rate:** the rate the device is actually producing fixes, worked out from the GNSS time stamp on each packet so Bluetooth delivery jitter doesn't hide a device problem. It shows the current rate against the device's nominal rate and whether it is holding it, missed and late fixes, running totals for the session, and two one-minute charts: fix rate (with dropouts marked) and satellite count.
 - **Stream** (Gnimu protocol): the frame rate by the device's own clock against its nominal rate; frames received, lost and repeated, device restarts and rejected notifications; delivery jitter; the device's state; and how often each vehicle channel's value changes.
-- **Level:** a bubble level for mounting the device, driven by the IMU, with pitch and roll readouts. The bubble turns green when the device is within half a degree of level.
-- **G-Force (iPhone):** a lateral and longitudinal g meter with the current magnitude.
 - **Capture:** record the stream, and see the result. See below.
-- **Device:** what the device reports about itself. A Gnimu also takes [three commands](#device-configuration-and-commands); a Gnimu-protocol device may offer a [diagnostics console](#diagnostics-console) and [Control](#pairing-and-control).
+- **Device:** what the device reports about itself, with a [diagnostics console](#diagnostics-console) when the device has one.
+- **Control:** [pairing, and the commands](#pairing-and-control) that change the device, when it has Control.
 
-## Device configuration and commands
+## The Device panel
 
-This is the **Device** panel for a Gnimu running RaceBox-protocol firmware. Newer firmware lets a connected client read the device's configuration and send it commands (see the Gnimu [device commands documentation](https://github.com/c20d-us/Gnimu/blob/main/docs/device-commands.md)). When the connected device offers both, the panel appears. Without them there is none.
+A device that speaks the Gnimu protocol, such as Gnimu-CAN, always has a **Device** panel. So does a Gnimu in RaceBox mode on current firmware: alongside the RaceBox service it carries the Gnimu protocol's Device info, Console and Control, in a separate service that RaceBox apps never touch. The Monitor tells the two modes apart from the services the device exposes once connected: the RaceBox (Nordic UART) service means RaceBox mode, whatever else is there. Older RaceBox-mode firmware has no Device panel.
 
-- **Firmware:** the device ID, firmware version and revision, build time and target board.
-- **Configuration:** the settings the firmware was built with: GNSS constellations, dynamic mode, fix rate and minimum satellite elevation; IMU axis orientation and accelerometer and gyro smoothing; BLE protocol and transmit power; and, on battery boards, the cutoff, critical, warning and full voltages. These are fixed when the firmware is built, and the Monitor only reads them.
-- **Commands:** **Re-trim** (re-zero the IMU) runs as soon as you tap it. **Restart** and **Shut Down** each ask for confirmation first, because the connection drops while the device restarts and a shut down device has to be power-cycled or woken to come back. The device sends no reply, so Re-trim shows a brief "Sent" and the other two simply end the connection.
+At the top is the [console](#diagnostics-console), when the device has one. [Pairing and Control](#pairing-and-control) have their own panel. Below the console it shows what the device reports about itself:
 
-All three commands are disabled while a capture is recording, since each would disturb it. The Device panel says so while they are disabled. The device requires no pairing, so any client in range can send these commands.
-
-## Gnimu-protocol devices
-
-A device that speaks the Gnimu protocol, such as Gnimu-CAN, always has a **Device** panel. At the top are the [console](#diagnostics-console) and, on a device with Control, [pairing and Control](#pairing-and-control). Below them it shows what the device reports about itself:
-
-- **Device:** product, manufacturer, model, serial number and hardware.
-- **Firmware:** version, build revision, build time and target board.
-- **Output:** the frame rate and which kinds of data the device provides, with any extra channels it defines.
+- **Device:** product, manufacturer, model, serial number and hardware. In RaceBox mode the protocol is shown, and the hardware revision is left out, since RaceBox mode reports RaceBox's own revisions for RaceBox apps.
+- **Firmware:** version, build revision, build time and target board. In RaceBox mode the version is left out for the same reason; the console's **Version** report gives it.
+- **Output** (Gnimu protocol): the frame rate and which kinds of data the device provides, with any extra channels it defines. A RaceBox-mode device has no Schema, so this is left out.
 - **Configuration:** the device's settings, as it lists them.
 
 ## Diagnostics console
 
-A Gnimu-protocol device with a [Console](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#console) can report on itself over Bluetooth. Choose **Open Console** at the top of the **Device** panel. It covers the screen on iPhone and iPad, and opens in its own window on the Mac. The console only reads: a device refuses any command that would change it.
+A Gnimu device with a [Console](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#console) can report on itself over Bluetooth. Choose **Open Console** at the top of the **Device** panel. It covers the screen on iPhone and iPad, and opens in its own window on the Mac. The console only reads: a device refuses any command that would change it.
 
 Pick a report from the menu at the top left; the menu lists the ones the device says it accepts. **Live** sits at the right, when the device offers it:
 
@@ -104,29 +95,31 @@ Console replies, including shared files, can contain the device's ID. Check them
 
 ## Pairing and Control
 
-A Gnimu-protocol device may also have [Control](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#control): commands that change it, such as restarting it. Control works only with a phone (or Mac) that is paired with the device, so a stranger in range can't use it. Reading the data needs no pairing, and the app never brings up a pairing prompt unless you ask it to.
+A Gnimu device, in either protocol, may also have [Control](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#control): commands that change it, such as restarting it. Control works only with a phone (or Mac) that is paired with the device, so a stranger in range can't use it. Reading the data needs no pairing, and the app never brings up a pairing prompt unless you ask it to.
 
-**Pairing.** On connecting, the Monitor asks the device's console whether this phone is paired (the console's `S`, which never prompts). The top card of the **Device** panel says what it found:
+**Pairing.** On connecting, the Monitor asks the device's console whether this phone is paired (the console's `S`, which never prompts). The **Pairing** card at the top of the **Control** panel says what it found:
 
-- **Paired:** the **Control** card appears below.
-- **Not paired, pairing open:** tap **Pair** beside **Open Console**, then **Pair** in the system's prompt. The card counts down the time left. A device with no pairings is open for 2 minutes after it starts.
-- **Not paired, pairing closed:** on a phone, iPad or Mac already paired with the device, use **Pair Another Device**, then pair this one within 2 minutes. If nothing is paired yet, restart the device instead.
-- **No room:** a device keeps a few pairings (three on Gnimu-CAN). On a paired device, use **Forget Other Devices** first.
+- **Paired:** the commands appear below.
+- **Not paired, pairing open:** tap **Pair**, then **Pair** in the system's prompt. The card counts down the time left. A Gnimu is open for 2 minutes each time it starts.
+- **Not paired, pairing closed:** on a phone, iPad or Mac already paired with the device, use **Pair Another Device**, then pair this one within 2 minutes. Or restart the device, which opens pairing for 2 minutes as it starts.
+- **No room:** a device keeps a few pairings (three on Gnimu and Gnimu-CAN). On a paired device, use **Forget Other Devices** first.
 
 The card checks again by itself after pairing, after Pair Another Device or Forget Other Devices, and when pairing closes. Pairing uses one tap and no PIN.
 
-**Control.** The Control card shows the commands the device lists:
+**Control.** Below the Pairing card, the **Control** panel shows the commands the device lists, as large tiles:
 
 | Button | Command | What it does |
 |---|---|---|
 | **Restart** | `R` | Restarts the device, after you confirm. The connection drops; the device list says why. |
 | **Turn Off** | `O` | Turns off a device that has a switch, after you confirm |
+| **Re-trim IMU** | `T` | Drops the locked IMU trim; the device measures a new one at the next stop, so stop on level ground |
+| **Reset GNSS** | `G` | Erases the GNSS receiver's saved settings and satellite data, after you confirm, then restarts the device. The first fix afterwards takes longer. |
 | **Clear Counters** | `C` | Resets the statistics, so the next diagnostics report covers only what happens from now on |
 | **Pair Another Device** | `B` | Opens pairing for 2 minutes, for one more phone, iPad or Mac. Disconnect this one, then pair the other. |
 | **Forget Other Devices** | `U` | Forgets every paired phone, iPad or Mac except this one, after you confirm |
 | **Vehicle Profile** menu | `PROFILE <name>` | Binds a vehicle profile to the car the device is plugged into, after you confirm. The device restarts if the binding changes; `obd2` clears it. |
 
-Restart, Turn Off and Vehicle Profile are disabled while a capture is recording. The device refuses a command it can't carry out, such as a profile when no car is found, and the card says why.
+Restart, Turn Off, Reset GNSS, Re-trim IMU and Vehicle Profile are disabled while a capture is recording. The device refuses a command it can't carry out, such as a profile when no car is found, and the card says why.
 
 **A forgotten phone.** When a device forgets a phone (Forget Other Devices, or clearing pairings on the device), that phone still has its half of the pairing, and the device refuses its connection. The device list then says to remove the device in the phone's Bluetooth settings (Forget This Device; on a Mac, remove it in System Settings → Bluetooth), and pair again. The other way round, if you forget the device on the phone, the device still lists the pairing until the next Control command: the system offers to pair again, and the Monitor asks you to pair while pairing is open.
 
@@ -182,13 +175,13 @@ Builds go to `build/`, which is not tracked.
 | :---: | :---: | :---: |
 | <img src="screenshots/iPhone-device-picker.png" width="185"> | <img src="screenshots/iPhone-capture-list.png" width="185"> | <img src="screenshots/iPhone-map-panel.png" width="185"> |
 
-| Data Panel | Fix Rate Tracker | G-Force Meter |
+| Data Panel | Fix Rate Tracker | Capture |
 | :---: | :---: | :---: |
-| <img src="screenshots/iPhone-data-panel.png" width="185"> | <img src="screenshots/iPhone-fix-rate-tracker-panel.png" width="185"> | <img src="screenshots/iPhone-gmeter-panel.png" width="185"> |
+| <img src="screenshots/iPhone-data-panel.png" width="185"> | <img src="screenshots/iPhone-fix-rate-tracker-panel.png" width="185"> | <img src="screenshots/iPhone-capture-panel.png" width="185"> |
 
-| Level | Capture | Device |
-| :---: | :---: | :---: |
-| <img src="screenshots/iPhone-level-panel.png" width="185"> | <img src="screenshots/iPhone-capture-panel.png" width="185"> | <img src="screenshots/iPhone-device-panel.png" width="185"> |
+| Device |
+| :---: |
+| <img src="screenshots/iPhone-device-panel.png" width="185"> |
 
 ## iPad Screenshots
 
@@ -200,17 +193,13 @@ Builds go to `build/`, which is not tracked.
 | :---: | :---: |
 | <img src="screenshots/iPad-data-panel.png" width="391"> | <img src="screenshots/iPad-fix-rate-tracker-panel.png" width="391"> |
 
-| Level | Capture |
+| Capture | Device |
 | :---: | :---: |
-| <img src="screenshots/iPad-level-panel.png" width="391"> | <img src="screenshots/iPad-capture-panel.png" width="391"> |
+| <img src="screenshots/iPad-capture-panel.png" width="391"> | <img src="screenshots/iPad-device-panel.png" width="391"> |
 
 | Capture in Progress | Capture Complete |
 | :---: | :---: |
 | <img src="screenshots/iPad-capture-progress-panel.png" width="391"> | <img src="screenshots/iPad-capture-complete-panel.png" width="391"> |
-
-| Device |
-| :---: |
-| <img src="screenshots/iPad-device-panel.png" width="391"> |
 
 ## Mac Screenshots
 
@@ -222,14 +211,10 @@ Builds go to `build/`, which is not tracked.
 | :---: | :---: |
 | <img src="screenshots/macOS-data-panel.png" width="391"> | <img src="screenshots/macOS-fix-rate-tracker-panel.png" width="391"> |
 
-| Level | Capture |
+| Capture | Device |
 | :---: | :---: |
-| <img src="screenshots/macOS-level-panel.png" width="391"> | <img src="screenshots/macOS-capture-panel.png" width="391"> |
+| <img src="screenshots/macOS-capture-panel.png" width="391"> | <img src="screenshots/macOS-device-panel.png" width="391"> |
 
 | Capture in Progress | Capture Complete |
 | :---: | :---: |
 | <img src="screenshots/macOS-capture-progress-panel.png" width="391"> | <img src="screenshots/macOS-capture-complete-panel.png" width="391"> |
-
-| Device |
-| :---: |
-| <img src="screenshots/macOS-device-panel.png" width="391"> |

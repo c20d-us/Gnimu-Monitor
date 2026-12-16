@@ -56,9 +56,9 @@ realistic data, with the Device-panel commands responding as if real.
 4. **Console.** Give the demo Gnimu-CAN a Console: attach a `DeviceConsole` to
    canned replies for `D`, `E`, `V`, `P` and live status, each with its `> `
    line and end byte, so they take the real path. Include `S`, so the
-   Device panel's pairing status comes from the console as on a device, and
+   Control panel's pairing status comes from the console as on a device, and
    fake Control replies (`ok`, `confirm`) for its commands. Debug builds
-   already show the Control card's states with `-demoDevice can` (paired) and
+   already show the Control panel's states with `-demoDevice can` (paired) and
    `can-unpaired` (pairing open), set directly rather than through replies. Capture them from a real
    device with **Share** > **All Reports**, and replace the device ID before committing them.
 5. **Release gating.** Remove `#if DEBUG` from what demo mode needs; keep the

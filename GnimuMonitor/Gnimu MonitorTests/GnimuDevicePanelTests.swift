@@ -82,6 +82,19 @@ struct GnimuDeviceSummaryTests {
         #expect(output.rows.map(\.value) == ["Power"])
     }
 
+    @Test func aRaceBoxModeDeviceHasNoOutputAndHidesRaceBoxRevisions() throws {
+        // No Schema in RaceBox mode, and the Device Information Service carries
+        // RaceBox's revisions, for RaceBox apps, rather than Gnimu's.
+        let identity = DeviceIdentity(manufacturer: "Gnimu Labs", model: "Gnimu-RB", serial: "1120954722",
+                                      firmware: "3.3", hardware: "1")
+        let s = GnimuDeviceSummary(identity: identity, schema: nil, info: info, deviceProtocol: .raceBox)
+        #expect(s.sections.map(\.title) == ["Device", "Firmware", "Configuration"])
+        let device = try #require(section("Device", in: s))
+        #expect(device.rows.map(\.label) == ["Manufacturer", "Model", "Serial Number", "Protocol"])
+        let firmware = try #require(section("Firmware", in: s))
+        #expect(firmware.rows.map(\.label) == ["Build Revision", "Build Time (UTC)", "Target"])
+    }
+
     @Test func settingNamesBecomeLabels() {
         #expect(GnimuDeviceSummary.humanized("frame_rate") == "Frame rate")
         #expect(GnimuDeviceSummary.humanized("name") == "Name")
@@ -100,11 +113,25 @@ struct DeviceTabOfferTests {
         #expect(MonitorPanel.stripTabs(profile: DeviceProfile(), hasDevice: ble.hasDevicePanel).contains(.device))
     }
 
-    @Test func aRaceBoxDeviceWithoutCommandsDoesNot() {
+    @Test func theControlTabNeedsControlWithCommands() {
         let ble = BLEManager()
         ble.isConnected = true
-        #expect(!ble.hasDevicePanel)
-        ble.supportsDeviceControl = true
+        #expect(!ble.hasControlPanel)
+        // Shown unpaired too: the Control panel is where pairing is done.
+        ble.control.presentDemo(commands: ["R", "B"],
+                                status: BondStatus(isBonded: false, windowSeconds: 60, bondsKept: 0, maxBonds: 3))
+        #expect(ble.hasControlPanel)
+        ble.isConnected = false
+        #expect(!ble.hasControlPanel)
+    }
+
+    @Test func aRaceBoxDeviceGetsItOnlyWithTheGnimuService() {
+        let ble = BLEManager()
+        ble.isConnected = true
+        #expect(!ble.hasDevicePanel)            // older firmware: no Gnimu service
+        ble.hasGnimuService = true
         #expect(ble.hasDevicePanel)
+        ble.isConnected = false
+        #expect(!ble.hasDevicePanel)
     }
 }

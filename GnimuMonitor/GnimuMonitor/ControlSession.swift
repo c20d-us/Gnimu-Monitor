@@ -210,6 +210,10 @@ nonisolated enum ControlCommand: Equatable, Sendable {
     case clearCounters
     case allowAnotherPhone
     case forgetOtherPhones
+    /// Drop the locked IMU trim and measure a new one at the next stop.
+    case retrim
+    /// Erase the GNSS receiver's saved settings and satellite data, then restart.
+    case resetGNSS
     case profile(String)
     case other(String)
 
@@ -222,6 +226,8 @@ nonisolated enum ControlCommand: Equatable, Sendable {
         case "C" where words.count == 1: self = .clearCounters
         case "B" where words.count == 1: self = .allowAnotherPhone
         case "U" where words.count == 1: self = .forgetOtherPhones
+        case "T" where words.count == 1: self = .retrim
+        case "G" where words.count == 1: self = .resetGNSS
         case "PROFILE" where words.count == 2: self = .profile(String(words[1]))
         default: self = .other(trimmed)
         }
@@ -234,6 +240,8 @@ nonisolated enum ControlCommand: Equatable, Sendable {
         case .clearCounters:     return "Clear Counters"
         case .allowAnotherPhone: return "Pair Another Device"
         case .forgetOtherPhones: return "Forget Other Devices"
+        case .retrim:            return "Re-trim IMU"
+        case .resetGNSS:         return "Reset GNSS"
         case .profile(let name): return "Profile \(name)"
         case .other(let text):   return text
         }
@@ -243,8 +251,12 @@ nonisolated enum ControlCommand: Equatable, Sendable {
     /// binding), so a capture in progress would be cut short.
     var mayEndConnection: Bool {
         switch self {
-        case .restart, .systemOff, .profile: return true
+        case .restart, .systemOff, .resetGNSS, .profile: return true
         default: return false
         }
     }
+
+    /// Would spoil a capture in progress: one that ends the connection, or a
+    /// re-trim, which changes the IMU's zero partway through it.
+    var disturbsRecording: Bool { mayEndConnection || self == .retrim }
 }

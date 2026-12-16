@@ -63,9 +63,12 @@ struct ControlResultTests {
         #expect(ControlCommand("u") == .forgetOtherPhones)
         #expect(ControlCommand("PROFILE bmw-f87") == .profile("bmw-f87"))
         #expect(ControlCommand("PROFILE") == .other("PROFILE"))
-        #expect(ControlCommand("T") == .other("T"))
+        #expect(ControlCommand("X") == .other("X"))
         #expect(ControlCommand.restart.mayEndConnection)
         #expect(!ControlCommand.clearCounters.mayEndConnection)
+        #expect(ControlCommand("G") == .resetGNSS && ControlCommand.resetGNSS.mayEndConnection)
+        #expect(ControlCommand("T") == .retrim && !ControlCommand.retrim.mayEndConnection)
+        #expect(ControlCommand.retrim.disturbsRecording && !ControlCommand.clearCounters.disturbsRecording)
     }
 }
 
@@ -336,6 +339,9 @@ struct PairingSummaryTests {
                 .contains("Restart the device"))
         #expect(summary("not bonded - bonding window closed, 1 of 3 bonds kept").text
                 .contains("Pair Another Device"))
+        // The window opens at every power-up, not only with no bonds kept.
+        #expect(summary("not bonded - bonding window closed, 1 of 3 bonds kept").text
+                .contains("Restart the device"))
     }
 }
 
@@ -345,11 +351,13 @@ struct ControlNoticeTests {
         #expect(DeviceNotice(control: .restart, deviceName: "X")?.reason == .restart)
         #expect(DeviceNotice(control: .profile("bmw-f87"), deviceName: "X")?.reason == .profile("bmw-f87"))
         #expect(DeviceNotice(control: .clearCounters, deviceName: "X") == nil)
+        #expect(DeviceNotice(control: .resetGNSS, deviceName: "X")?.reason == .restart)
+        #expect(DeviceNotice(control: .retrim, deviceName: "X") == nil)
     }
 
     @Test func aLostPairingStaysUp() {
         #expect(!DeviceNotice(reason: .pairingRemoved, deviceName: nil).expires)
-        #expect(DeviceNotice(command: .restart, deviceName: nil).expires)
+        #expect(DeviceNotice(reason: .restart, deviceName: nil).expires)
     }
 }
 

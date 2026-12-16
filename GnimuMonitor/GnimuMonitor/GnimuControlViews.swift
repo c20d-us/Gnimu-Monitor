@@ -19,7 +19,7 @@ import SwiftUI
 import UIKit
 #endif
 
-/// What the Device panel says about pairing, from the last `S`. Plain data, so
+/// What the Control panel says about pairing, from the last `S`. Plain data, so
 /// each case can be checked without a device.
 nonisolated struct PairingSummary: Equatable {
     enum Tone: Equatable { case neutral, good, warning }
@@ -54,12 +54,15 @@ nonisolated struct PairingSummary: Equatable {
             return .init(text: "Not paired. The device already keeps \(most). On a paired device, "
                          + "use Forget Other Devices, then Pair Another Device.", tone: .warning)
         }
+        // The bonding window opens for 2 minutes each time the device powers
+        // up, so a restart always opens it while there's room.
         if status.bondsKept == 0 {
-            return .init(text: "Not paired, and pairing is closed. Restart the device: with no devices "
-                         + "paired, it takes one for 2 minutes after it starts.", tone: .warning)
+            return .init(text: "Not paired, and pairing is closed. Restart the device: it takes a new "
+                         + "pairing for 2 minutes after it starts.", tone: .warning)
         }
-        return .init(text: "Not paired, and pairing is closed. On a device already paired with the "
-                     + "device, use Pair Another Device.", tone: .warning)
+        return .init(text: "Not paired, and pairing is closed. Restart the device, or use Pair Another "
+                     + "Device on a device already paired with it: either opens pairing for 2 minutes.",
+                     tone: .warning)
     }
 }
 
@@ -72,25 +75,58 @@ private var thisDevice: String {
     #endif
 }
 
-/// The Gnimu Device panel's top card: the way into the console, and, for a
-/// device with Control, whether this phone is paired and a way to pair it.
-struct DeviceAccessCard: View {
+/// The Device panel's top card: the way into the console.
+struct DiagnosticsCard: View {
     @ObservedObject var console: DeviceConsole
+
+    var body: some View {
+        if console.isReady {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Diagnostics")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                OpenConsoleButton(console: console)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+/// The Control panel: whether this phone is paired and a way to pair it, then
+/// the commands once it is.
+struct ControlPanel: View {
+    @ObservedObject var ble: BLEManager
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                PairingCard(control: ble.control)
+                ControlCard(control: ble.control, recorder: ble.recorder,
+                            currentProfile: ble.gnimuDeviceInfo?.settings.first { $0.key == "vehicle" }?.value)
+            }
+            .padding(12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+/// The Control panel's top card: whether this phone is paired, and a way to
+/// pair it.
+struct PairingCard: View {
     @ObservedObject var control: GnimuControl
 
     var body: some View {
-        if console.isReady || control.isAvailable {
+        if control.isAvailable {
             VStack(alignment: .leading, spacing: 8) {
-                Text(control.isAvailable ? "Diagnostics and Pairing" : "Diagnostics")
+                Text("Pairing")
                     .font(.caption)
                     .fontWeight(.semibold)
-                HStack(spacing: 8) {
-                    if console.isReady { OpenConsoleButton(console: console) }
-                    if control.isAvailable && !control.isPaired { pairButton }
-                }
-                if control.isAvailable {
-                    statusLine
-                    if !control.isPaired, let message = control.message {
+                statusLine
+                if !control.isPaired {
+                    pairButton
+                    if let message = control.message {
                         ControlMessageLine(message: message)
                     }
                 }
@@ -113,7 +149,7 @@ struct DeviceAccessCard: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.borderedProminent)
         .disabled(!control.canPair)
     }
 
@@ -240,28 +276,34 @@ struct ControlCard: View {
             default: control.send(text)
             }
         } label: {
-            ZStack {
-                // Kept in place under the spinner, so the button keeps its size.
+            VStack(spacing: 6) {
+                ZStack {
+                    // Kept in place under the spinner, so the tile keeps its size.
+                    Image(systemName: command.systemImage)
+                        .font(.title)
+                        .opacity(control.pendingCommand == text ? 0 : 1)
+                    if control.pendingCommand == text {
+                        ProgressView()
+                    }
+                }
+                .frame(height: 32)
                 Text(command.title)
                     .font(.callout.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .opacity(control.pendingCommand == text ? 0 : 1)
-                if control.pendingCommand == text {
-                    ProgressView().controlSize(.small)
-                }
             }
             .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: 72)
         }
         .buttonStyle(CommandTileStyle(tint: tint(command)))
-        .disabled(control.isBusy || (command.mayEndConnection && isRecording))
+        .accessibilityLabel(command.title)
+        .disabled(control.isBusy || (command.disturbsRecording && isRecording))
     }
 
     private func tint(_ command: ControlCommand) -> Color {
         switch command {
         case .systemOff: return .red
-        case .forgetOtherPhones: return .orange
+        case .forgetOtherPhones, .resetGNSS: return .orange
         default: return .accentColor
         }
     }
@@ -302,8 +344,10 @@ struct ControlCard: View {
 
     @ViewBuilder
     private var statusLine: some View {
-        if isRecording && listed.contains(where: { $0.command.mayEndConnection }) {
-            Text("Commands that restart the device are disabled while data recording is in progress.")
+        if isRecording && listed.contains(where: { $0.command.disturbsRecording }) {
+            Text(listed.contains { $0.command == .retrim }
+                 ? "Commands that restart the device or re-trim the IMU are disabled while data recording is in progress."
+                 : "Commands that restart the device are disabled while data recording is in progress.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -343,6 +387,7 @@ struct ControlCard: View {
     private var confirmTitle: String {
         switch pendingConfirmation {
         case .forgetOtherPhones: return "Forget other devices?"
+        case .resetGNSS: return "Reset the GNSS receiver?"
         case .profile("obd2"): return "Clear the vehicle profile?"
         case .profile(let name): return "Bind profile \(name) to this car?"
         case let command?: return "Go ahead with \(command.title)?"
@@ -355,6 +400,9 @@ struct ControlCard: View {
         case .forgetOtherPhones:
             return "The device will forget every pairing except \(thisDevice). Each forgotten device must "
                 + "remove the Gnimu device in its Bluetooth settings before it can pair again."
+        case .resetGNSS:
+            return "The receiver's saved settings and satellite data are erased, and the device restarts. "
+                + "The first fix afterwards takes longer than usual."
         case .profile("obd2"):
             return "The device goes back to plain OBD-II in every car. If a profile was bound, it restarts."
         case .profile:
@@ -367,9 +415,43 @@ struct ControlCard: View {
     private var confirmButton: String {
         switch pendingConfirmation {
         case .forgetOtherPhones: return "Forget"
+        case .resetGNSS: return "Reset"
         case .profile("obd2"): return "Clear"
         case .profile: return "Bind"
         default: return "Go Ahead"
         }
+    }
+}
+
+extension ControlCommand {
+    /// The tile's pictogram.
+    var systemImage: String {
+        switch self {
+        case .restart:           return "arrow.clockwise"
+        case .systemOff:         return "power"
+        case .clearCounters:     return "gauge.with.dots.needle.0percent"
+        case .allowAnotherPhone: return "plus.circle"
+        case .forgetOtherPhones: return "minus.circle"
+        case .retrim:            return "level"
+        case .resetGNSS:         return "location.slash"
+        case .profile:           return "car"
+        case .other:             return "terminal"
+        }
+    }
+}
+
+/// A tinted rounded tile drawn the same on every platform. The system's
+/// bordered style renders a paler fill and smaller type on macOS than on iOS.
+struct CommandTileStyle: ButtonStyle {
+    let tint: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(tint)
+            .background(tint.opacity(configuration.isPressed ? 0.30 : 0.18),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .opacity(isEnabled ? 1 : 0.4)
+            .contentShape(RoundedRectangle(cornerRadius: 12))
     }
 }

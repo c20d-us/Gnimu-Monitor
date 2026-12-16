@@ -25,7 +25,7 @@ import UIKit
 /// `deckPages`, which adds the map and the g-force meter. Which of them a device
 /// gets depends on what it provides (see `DeviceProfile`).
 enum MonitorPanel: String, Identifiable {
-    case map, data, fixRate, streamHealth, gForce, level, capture, device, vehicle
+    case map, data, fixRate, streamHealth, capture, device, control, vehicle
     var id: String { rawValue }
 
     var label: String {
@@ -34,19 +34,18 @@ enum MonitorPanel: String, Identifiable {
         case .data:         return "Data"
         case .fixRate:      return "Fix Rate"
         case .streamHealth: return "Stream"
-        case .gForce:       return "G-Force"
-        case .level:        return "Level"
         case .capture:      return "Capture"
         case .device:       return "Device"
+        case .control:      return "Control"
         case .vehicle:      return "Vehicle"
         }
     }
 
     /// Panels the tab strip offers. The map, or for a device with no position
     /// the vehicle panel, fills the main area instead of being a tab. The
-    /// Device panel exists for a device that offers configuration and commands,
-    /// or that is a Gnimu-protocol device, which describes itself.
-    static func stripTabs(profile: DeviceProfile, hasDevice: Bool) -> [MonitorPanel] {
+    /// Device panel exists for a device that describes itself (see
+    /// `BLEManager.hasDevicePanel`), and the Control panel for one with Control.
+    static func stripTabs(profile: DeviceProfile, hasDevice: Bool, hasControl: Bool = false) -> [MonitorPanel] {
         var tabs: [MonitorPanel] = []
         // With a position, the map is the main area and the vehicle is a tab;
         // without one, the vehicle panel is the main area.
@@ -54,23 +53,22 @@ enum MonitorPanel: String, Identifiable {
         if profile.hasGnss || profile.hasImu { tabs.append(.data) }
         if profile.hasReceiverClock { tabs.append(.fixRate) }
         if profile.hasStreamHeader { tabs.append(.streamHealth) }
-        if profile.hasImu { tabs.append(.level) }
         if hasDevice { tabs.append(.device) }
+        if hasControl { tabs.append(.control) }
         tabs.append(.capture)   // always last
         return tabs
     }
 
     /// Pages of the swipeable deck, in order.
-    static func deckPages(profile: DeviceProfile, hasDevice: Bool) -> [MonitorPanel] {
+    static func deckPages(profile: DeviceProfile, hasDevice: Bool, hasControl: Bool = false) -> [MonitorPanel] {
         var pages: [MonitorPanel] = []
         if profile.hasGnss { pages.append(.map) }
         if profile.hasVehicle { pages.append(.vehicle) }
         if profile.hasGnss || profile.hasImu { pages.append(.data) }
         if profile.hasReceiverClock { pages.append(.fixRate) }
         if profile.hasStreamHeader { pages.append(.streamHealth) }
-        if profile.hasImu { pages.append(.gForce) }
-        if profile.hasImu { pages.append(.level) }
         if hasDevice { pages.append(.device) }
+        if hasControl { pages.append(.control) }
         pages.append(.capture)   // always last
         return pages
     }
@@ -168,13 +166,12 @@ struct MonitorView: View {
     }
 
     private var stripTabs: [MonitorPanel] {
-        MonitorPanel.stripTabs(profile: profile, hasDevice: ble.hasDevicePanel)
+        MonitorPanel.stripTabs(profile: profile, hasDevice: ble.hasDevicePanel, hasControl: ble.hasControlPanel)
     }
 
-    /// The panel the tab strip shows. The map and g-force pages exist only in
-    /// the deck, so a selection of either reads as the first tab (Data, for a
-    /// device with a position) when the strip is on screen, without losing the
-    /// deck's selection.
+    /// The panel the tab strip shows. The map page exists only in the deck, so
+    /// selecting it reads as the first tab (Data, for a device with a position)
+    /// when the strip is on screen, without losing the deck's selection.
     private var stripSelection: MonitorPanel {
         stripTabs.contains(selected) ? selected : (stripTabs.first ?? .capture)
     }
@@ -208,12 +205,12 @@ struct MonitorView: View {
         switch stripSelection {
         case .fixRate: FixRatePanel(ble: ble)
         case .streamHealth: StreamHealthPanel(ble: ble)
-        case .level:   LevelPanel(telemetry: ble.telemetry)
         case .capture: RecordPanel(ble: ble, recorder: ble.recorder,
                                    analysis: ble.analysisRunner)
         case .device:  DeviceTab(ble: ble)
+        case .control: ControlPanel(ble: ble)
         case .vehicle: VehiclePanel(ble: ble)
-        case .map, .gForce, .data: DataPanel(telemetry: ble.telemetry)
+        case .map, .data: DataPanel(telemetry: ble.telemetry)
         }
     }
 
@@ -326,7 +323,8 @@ struct MonitorView: View {
 
 #if os(iOS)
 /// Deck layout: a pinned glance box above a paged
-/// Map / Data / Fix Rate / G-Force / Level / Capture (/ Device) deck.
+/// Map / Vehicle / Data / Fix Rate / Stream / Device / Control / Capture deck,
+/// as the device provides them.
 private struct CompactMonitor: View {
     @ObservedObject var ble: BLEManager
     @ObservedObject var mapState: MapState
@@ -337,7 +335,7 @@ private struct CompactMonitor: View {
     }
 
     private var pages: [MonitorPanel] {
-        MonitorPanel.deckPages(profile: profile, hasDevice: ble.hasDevicePanel)
+        MonitorPanel.deckPages(profile: profile, hasDevice: ble.hasDevicePanel, hasControl: ble.hasControlPanel)
     }
 
     /// The page shown. A selection the device has no page for (the map, on a
@@ -355,13 +353,12 @@ private struct CompactMonitor: View {
         case .vehicle:      TitledPage("Vehicle") { VehiclePanel(ble: ble) }
         case .fixRate:      TitledPage("Fix Rate") { FixRatePanel(ble: ble) }
         case .streamHealth: TitledPage("Stream Health") { StreamHealthPanel(ble: ble) }
-        case .gForce:       TitledPage("G-Force") { GForcePanel(telemetry: ble.telemetry) }
-        case .level:        TitledPage("Level") { LevelPanel(telemetry: ble.telemetry) }
         case .capture:
             TitledPage("Capture") {
                 RecordPanel(ble: ble, recorder: ble.recorder, analysis: ble.analysisRunner)
             }
         case .device:       DeviceTab(ble: ble)
+        case .control:      ControlPanel(ble: ble)
         }
     }
 
@@ -408,69 +405,6 @@ private struct TitledPage<Content: View>: View {
                 .padding(.top, 8)
 
             content
-        }
-    }
-}
-
-/// Full-page g-force meter — a deck-only panel (not shown in the wide or stacked layouts).
-private struct GForcePanel: View {
-    let telemetry: TelemetryState?
-
-    private var gMagnitude: Double {
-        let x = telemetry?.imu?.longitudinalG ?? 0, y = telemetry?.imu?.lateralG ?? 0
-        return (x * x + y * y).squareRoot()
-    }
-
-    var body: some View {
-        VStack(spacing: 20) {
-            // Matches the data-panel axis mapping (x: longitudinal, y: lateral).
-            GForceMeter(x: telemetry?.imu?.lateralG ?? 0, y: telemetry?.imu?.longitudinalG ?? 0)
-                .frame(width: 260, height: 260)
-            Text(String(format: "%.2f g", gMagnitude))
-                .font(.title2.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
-    }
-}
-
-/// A lateral/longitudinal g-force plot: rings at 1 g, crosshairs, and a dot for
-/// the current acceleration clamped to the dial edge.
-private struct GForceMeter: View {
-    let x: Double   // horizontal axis g
-    let y: Double   // vertical axis g (positive = up/forward)
-
-    private let maxG = 2.0
-
-    var body: some View {
-        Canvas { ctx, size in
-            let cx = size.width / 2, cy = size.height / 2
-            let r = min(cx, cy) - 2
-
-            ctx.stroke(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)),
-                       with: .color(.secondary.opacity(0.4)), lineWidth: 1)
-
-            let rr = r / maxG   // 1 g reference ring
-            ctx.stroke(Path(ellipseIn: CGRect(x: cx - rr, y: cy - rr, width: rr * 2, height: rr * 2)),
-                       with: .color(.secondary.opacity(0.2)), lineWidth: 0.5)
-
-            var cross = Path()
-            cross.move(to: CGPoint(x: cx - r, y: cy)); cross.addLine(to: CGPoint(x: cx + r, y: cy))
-            cross.move(to: CGPoint(x: cx, y: cy - r)); cross.addLine(to: CGPoint(x: cx, y: cy + r))
-            ctx.stroke(cross, with: .color(.secondary.opacity(0.2)), lineWidth: 0.5)
-
-            let rawDx = CGFloat(x / maxG) * r
-            let rawDy = CGFloat(-y / maxG) * r   // invert so forward = up
-            let dist = sqrt(rawDx * rawDx + rawDy * rawDy)
-            let scale = dist > r ? r / dist : 1.0
-            let dx = rawDx * scale, dy = rawDy * scale
-
-            let dot = max(8, min(cx, cy) * 0.1)
-            ctx.fill(Path(ellipseIn: CGRect(x: cx + dx - dot / 2, y: cy + dy - dot / 2,
-                                            width: dot, height: dot)),
-                     with: .color(.green))
         }
     }
 }

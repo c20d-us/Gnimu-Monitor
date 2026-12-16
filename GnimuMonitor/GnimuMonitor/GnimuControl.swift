@@ -401,6 +401,8 @@ final class GnimuControl: ObservableObject {
         case .clearCounters:     return "Counters cleared. The next report covers only what happens from now on."
         case .allowAnotherPhone: return "Pairing is open for 2 minutes. Disconnect here, then pair the other device."
         case .forgetOtherPhones: return "Every other device was forgotten. Each one must remove the Gnimu device in its Bluetooth settings before it can pair again."
+        case .retrim:            return "Re-trim requested. The IMU measures a new trim at the next stop, so stop on level ground."
+        case .resetGNSS:         return "Resetting the GNSS receiver. The device restarts, and the first fix will take longer than usual."
         case .profile(let name): return "Profile \(name) is set. If the binding changed, the device restarts now."
         case .other(let text):   return "\(text): done."
         }
@@ -410,6 +412,12 @@ final class GnimuControl: ObservableObject {
         switch reason {
         case "no room for another bond":
             return "The device has no room for another pairing. Use Forget Other Devices first."
+        case "imu not running":
+            return "The IMU isn't running, so there's nothing to re-trim."
+        case "re-trim already in progress":
+            return "A re-trim is already waiting for the next stop."
+        case "no trim locked yet":
+            return "No trim has locked yet, so there's nothing to redo. The first one locks at the next stop."
         case "no car found":
             return "No car found. Plug into the car, wait until it's polling, and try again."
         case "no vin":

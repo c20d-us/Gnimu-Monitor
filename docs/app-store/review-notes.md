@@ -13,7 +13,7 @@ The app shows the data live and can record the stream to a file for analysis. Fo
 
 **Hardware requirement.** The app's features depend on one of these devices, which are small hobbyist boards. Without one, the app opens to a device picker with no devices listed; the only other screen is the list of saved captures. I understand this makes the app hard to review in the usual way, so I have provided: [CHOOSE ONE OR MORE]
 
-- A screen recording of the app connected to a Gnimu, showing each panel (Map, Data, Fix Rate, G-Force, Level, Device, Capture): [VIDEO LINK]
+- A screen recording of the app connected to a Gnimu, showing each panel (Map, Data, Fix Rate, Device, Control, Capture): [VIDEO LINK]
 - A screen recording of the app connected to a Gnimu-CAN, showing each panel (Vehicle, Stream, Device, Capture) and the diagnostics console: [VIDEO LINK]
 - [If you can ship a device to Apple: shipping details.]
 

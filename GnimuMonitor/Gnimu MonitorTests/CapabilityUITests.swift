@@ -80,12 +80,19 @@ struct PanelListTests {
     }
 
     @Test func aRaceBoxDeviceGetsExactlyTheOriginalPanels() {
-        #expect(MonitorPanel.stripTabs(profile: raceBox, hasDevice: false) == [.data, .fixRate, .level, .capture])
-        #expect(MonitorPanel.stripTabs(profile: raceBox, hasDevice: true) == [.data, .fixRate, .level, .device, .capture])
-        #expect(MonitorPanel.deckPages(profile: raceBox, hasDevice: false)
-                == [.map, .data, .fixRate, .gForce, .level, .capture])
-        #expect(MonitorPanel.deckPages(profile: raceBox, hasDevice: true)
-                == [.map, .data, .fixRate, .gForce, .level, .device, .capture])
+        #expect(MonitorPanel.stripTabs(profile: raceBox, hasDevice: false) == [.data, .fixRate, .capture])
+        #expect(MonitorPanel.stripTabs(profile: raceBox, hasDevice: true, hasControl: true)
+                == [.data, .fixRate, .device, .control, .capture])
+        #expect(MonitorPanel.deckPages(profile: raceBox, hasDevice: false) == [.map, .data, .fixRate, .capture])
+        #expect(MonitorPanel.deckPages(profile: raceBox, hasDevice: true, hasControl: true)
+                == [.map, .data, .fixRate, .device, .control, .capture])
+    }
+
+    @Test func controlFollowsDeviceAndOnlyWhenOffered() {
+        let p = profile(gnss: true, imu: true, header: true)
+        #expect(MonitorPanel.stripTabs(profile: p, hasDevice: true) == [.data, .streamHealth, .device, .capture])
+        #expect(MonitorPanel.stripTabs(profile: p, hasDevice: true, hasControl: true)
+                == [.data, .streamHealth, .device, .control, .capture])
     }
 
     @Test func captureIsAlwaysTheLastPanel() {
@@ -95,8 +102,8 @@ struct PanelListTests {
                         DeviceProfile()]
         for p in profiles {
             for hasDevice in [false, true] {
-                #expect(MonitorPanel.stripTabs(profile: p, hasDevice: hasDevice).last == .capture)
-                #expect(MonitorPanel.deckPages(profile: p, hasDevice: hasDevice).last == .capture)
+                #expect(MonitorPanel.stripTabs(profile: p, hasDevice: hasDevice, hasControl: hasDevice).last == .capture)
+                #expect(MonitorPanel.deckPages(profile: p, hasDevice: hasDevice, hasControl: hasDevice).last == .capture)
             }
         }
     }
@@ -117,21 +124,15 @@ struct PanelListTests {
     @Test func anAllInOneDeviceGetsEverythingWithTheMapFirst() {
         let p = profile(gnss: true, imu: true, vehicle: true, header: true)
         #expect(MonitorPanel.stripTabs(profile: p, hasDevice: false)
-                == [.vehicle, .data, .streamHealth, .level, .capture])
+                == [.vehicle, .data, .streamHealth, .capture])
         #expect(MonitorPanel.deckPages(profile: p, hasDevice: false)
-                == [.map, .vehicle, .data, .streamHealth, .gForce, .level, .capture])
+                == [.map, .vehicle, .data, .streamHealth, .capture])
     }
 
     @Test func aGnimuProtocolGnssDeviceGetsStreamHealthNotFixRate() {
         let p = profile(gnss: true, imu: true, header: true)
-        #expect(MonitorPanel.stripTabs(profile: p, hasDevice: false) == [.data, .streamHealth, .level, .capture])
+        #expect(MonitorPanel.stripTabs(profile: p, hasDevice: false) == [.data, .streamHealth, .capture])
         #expect(!MonitorPanel.deckPages(profile: p, hasDevice: false).contains(.fixRate))
-    }
-
-    @Test func noImuMeansNoLevelOrGForce() {
-        let p = profile(gnss: true, clock: true)
-        #expect(MonitorPanel.stripTabs(profile: p, hasDevice: false) == [.data, .fixRate, .capture])
-        #expect(MonitorPanel.deckPages(profile: p, hasDevice: false) == [.map, .data, .fixRate, .capture])
     }
 
     @Test func theMapIsNeverATab() {
@@ -142,7 +143,8 @@ struct PanelListTests {
 
     @Test func everyPanelAppearsAtMostOnce() {
         for p in [raceBox, profile(gnss: true, imu: true, vehicle: true, clock: true, header: true)] {
-            for list in [MonitorPanel.stripTabs(profile: p, hasDevice: true), MonitorPanel.deckPages(profile: p, hasDevice: true)] {
+            for list in [MonitorPanel.stripTabs(profile: p, hasDevice: true, hasControl: true),
+                         MonitorPanel.deckPages(profile: p, hasDevice: true, hasControl: true)] {
                 #expect(Set(list).count == list.count)
             }
         }
