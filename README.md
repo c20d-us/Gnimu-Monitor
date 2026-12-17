@@ -13,12 +13,12 @@
 ![License: GPL v3+](https://img.shields.io/badge/license-GPLv3%2B-blue)
 ![Xcode 26.5+](https://img.shields.io/badge/Xcode-26.5%2B-lightgrey)
 
-A macOS/iOS app for monitoring real-time output from Gnimu Labs open-source telemetry devices over BLE (Bluetooth Low Energy). I built it to validate how they work. It reads two protocols:
+A macOS/iOS app for monitoring real-time output from Gnimu Labs open-source telemetry devices over BLE (Bluetooth Low Energy). Gnimu Monitor currently supports two devices and two protocols:
 
-| Device | What it reports | Protocol |
+| Device | What it reports | Protocol(s) supported |
 |---|---|---|
-| [Gnimu](https://github.com/c20d-us/Gnimu) (nigh-mew) | GNSS position and motion, IMU, battery | The publicly documented RaceBox data protocol or the [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol)|
-| [Gnimu-CAN](https://github.com/c20d-us/Gnimu-CAN) | Vehicle data read from the car, and supply voltage | The [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol) |
+| [Gnimu](https://github.com/c20d-us/Gnimu) | GNSS position and motion, IMU, battery | The publicly documented RaceBox data protocol or the [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol)|
+| [Gnimu-CAN](https://github.com/c20d-us/Gnimu-CAN) | Vehicle data read from the car and supply voltage | The [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol) |
 
 Other devices that stream the RaceBox data protocol may work too, but I've only tested it with my own.
 
@@ -27,7 +27,7 @@ Other devices that stream the RaceBox data protocol may work too, but I've only 
 
 ## What it does
 
-Gnimu Monitor opens on a device picker. It lists nearby devices that speak either protocol, each labelled **RaceBox** or **Gnimu** and with a signal-strength indicator. Pick one and connect. A **Devices / Captures** switch at the top of the picker also gives access to the saved captures and their analysis reports (see [Capture and analysis](#capture-and-analysis)).
+Gnimu Monitor opens on a device picker. It lists nearby devices that speak supported protocols, each labelled **RaceBox** or **Gnimu** and with a signal-strength indicator. Pick one and connect. A **Devices / Captures** switch at the top of the picker also gives access to the saved captures and their analysis reports (see [Capture and analysis](#capture-and-analysis)).
 
 Once connected, the screen shows what the device provides. A device with GNSS gets the map and the position panels. A device that reads a vehicle and has no position, such as Gnimu-CAN, gets the vehicle panel in the map's place. The screen is also laid out for the space it has, and re-arranges as a window is resized or an iPad is rotated. Which panel you're on, and the map's zoom and style, carry across the change.
 
@@ -37,7 +37,7 @@ Once connected, the screen shows what the device provides. A device with GNSS ge
 | **Stacked** (iPad portrait, or a window too narrow for two columns) | Main area across the top, then the glance box, the switchable panel and the same buttons. | As above | As above |
 | **Deck** (iPhone, and small iPad windows) | The glance box stays at the top, above a row of swipeable pages. | **Map**, **Data**, **Fix Rate**, **Device**, **Control**, **Capture** | **Vehicle**, **Stream**, **Device**, **Control**, **Capture** |
 
-A Gnimu running RaceBox-protocol firmware shows **Device** and **Control** only on current firmware, which carries the Gnimu service alongside RaceBox's (see [below](#the-device-panel)). **Control** appears for a device that has Control.
+A Gnimu running RaceBox-protocol firmware shows **Device** and **Control** only on firmware version 3.0.0 or greater, which carries the Gnimu service alongside RaceBox's (see [below](#the-device-panel)). **Control** appears for a device that has Control.
 
 Disconnecting returns to the picker. On iPhone and iPad the screen stays awake while connected, and the connection is dropped when the app goes to the background.
 
