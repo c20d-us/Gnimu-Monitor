@@ -50,6 +50,49 @@ struct GnimuDeviceSummaryTests {
                                 .init(label: "Obd polling", value: "true")])
     }
 
+    @Test func gnimuSettingsGetLabelsUnitsAndOrder() throws {
+        // Keys as the Gnimu firmware sends them (Gnimu docs/gnimu-protocol.md),
+        // here out of order: the panel shows them in its own order.
+        let info = try #require(GnimuDeviceInfo.parse(Data(
+            #"{"v":1,"build":{},"cfg":{"tx_dbm":-12,"batt_cutoff_v":3.30,"batt_critical_v":3.35,"batt_warn_v":3.40,"batt_full_v":4.10,"batt_charged_v":4.10,"hardware":"V2","gnss":"GPS+Galileo","nav_hz":20,"dyn_model":"automotive","min_elev":5,"imu_axes":"X=+x Y=+y Z=+z","accel_alpha":0.33,"gyro_alpha":0.33}}"#.utf8)))
+        let rows = GnimuDeviceSummary.configurationRows(info.settings)
+        #expect(rows == [
+            .init(label: "Hardware Profile", value: "V2"),
+            .init(label: "GNSS Constellations", value: "GPS+Galileo"),
+            .init(label: "GNSS Dynamic Mode", value: "Automotive"),
+            .init(label: "GNSS Fix Rate", value: "20 Hz"),
+            .init(label: "GNSS Minimum SV Elevation", value: "5°"),
+            .init(label: "IMU Axes Orientation", value: "X=+x Y=+y Z=+z"),
+            .init(label: "IMU Accel Smoothing", value: "0.33"),
+            .init(label: "IMU Gyro Smoothing", value: "0.33"),
+            .init(label: "BLE Tx Power", value: "-12 dBm"),
+            .init(label: "Battery Cutoff", value: "3.30V"),
+            .init(label: "Battery Critical", value: "3.35V"),
+            .init(label: "Battery Warning", value: "3.40V"),
+            .init(label: "Battery Full", value: "4.10V"),
+            .init(label: "Battery Charged", value: "4.10V"),
+        ])
+    }
+
+    @Test func gnimuCANSettingsGetLabelsAndUnknownKeysFollow() throws {
+        // Keys as Gnimu-CAN sends them (Gnimu-CAN docs/gnimu-protocol.md), plus
+        // one this build doesn't know. The empty `dids` is left out.
+        let info = try #require(GnimuDeviceInfo.parse(Data(
+            #"{"v":1,"build":{},"cfg":{"hw":"12v","vehicle":"obd2","can":"auto 500/250","probe_kbps":500,"emit_hz":20,"run_v":13.20,"supply_cal":1.028,"pids":"0C,11","dids":"","new_thing":7}}"#.utf8)))
+        let rows = GnimuDeviceSummary.configurationRows(info.settings)
+        #expect(rows == [
+            .init(label: "Hardware Profile", value: "12v"),
+            .init(label: "Vehicle Profile", value: "obd2"),
+            .init(label: "Frame Rate", value: "20 Hz"),
+            .init(label: "CAN Bit Rates", value: "auto 500/250 kbit/s"),
+            .init(label: "Gateway Probe Bit Rate", value: "500 kbit/s"),
+            .init(label: "Engine Running Threshold", value: "13.20V"),
+            .init(label: "Supply Calibration", value: "1.028"),
+            .init(label: "OBD PIDs", value: "0C,11"),
+            .init(label: "New thing", value: "7"),
+        ])
+    }
+
     @Test func aSparseDeviceShowsOnlyWhatItReported() throws {
         // Identity only, as from a device that has no schema or device info.
         let s = GnimuDeviceSummary(identity: DeviceIdentity(manufacturer: "Gnimu Labs", serial: "42"),

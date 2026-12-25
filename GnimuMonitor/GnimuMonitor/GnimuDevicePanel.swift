@@ -80,10 +80,9 @@ nonisolated struct GnimuDeviceSummary: Equatable, Sendable {
             ])
         }
 
-        if let settings = info?.settings, !settings.isEmpty {
-            sections.append(Section(title: "Configuration", rows: settings.map {
-                Row(label: Self.humanized($0.key), value: $0.value)
-            }))
+        if let settings = info?.settings {
+            let rows = Self.configurationRows(settings)
+            if !rows.isEmpty { sections.append(Section(title: "Configuration", rows: rows)) }
         }
 
         self.sections = sections
@@ -103,6 +102,77 @@ nonisolated struct GnimuDeviceSummary: Equatable, Sendable {
             }
             return block.name
         }
+    }
+
+    /// How one known `cfg` key is shown: its label, and its value with units.
+    private struct KnownSetting {
+        let key: String
+        let label: String
+        var format: @Sendable (String) -> String = { $0 }
+    }
+
+    /// The `cfg` keys the Gnimu and Gnimu-CAN firmware send, in the order they
+    /// are shown (see each firmware's docs/gnimu-protocol.md). A key not listed
+    /// here, as from newer firmware, follows these, by name, with a label made
+    /// from the key.
+    private static let knownSettings: [KnownSetting] = [
+        // Both
+        KnownSetting(key: "hardware", label: "Hardware Profile"),
+        KnownSetting(key: "hw", label: "Hardware Profile"),
+        // Gnimu
+        KnownSetting(key: "gnss", label: "GNSS Constellations"),
+        KnownSetting(key: "dyn_model", label: "GNSS Dynamic Mode", format: capitalized),
+        KnownSetting(key: "nav_hz", label: "GNSS Fix Rate", format: { unit($0, "Hz") }),
+        KnownSetting(key: "min_elev", label: "GNSS Minimum SV Elevation", format: { $0 + "°" }),
+        KnownSetting(key: "imu_axes", label: "IMU Axes Orientation"),
+        KnownSetting(key: "accel_alpha", label: "IMU Accel Smoothing"),
+        KnownSetting(key: "gyro_alpha", label: "IMU Gyro Smoothing"),
+        KnownSetting(key: "tx_dbm", label: "BLE Tx Power", format: { unit($0, "dBm") }),
+        KnownSetting(key: "batt_cutoff_v", label: "Battery Cutoff", format: volts),
+        KnownSetting(key: "batt_critical_v", label: "Battery Critical", format: volts),
+        KnownSetting(key: "batt_warn_v", label: "Battery Warning", format: volts),
+        KnownSetting(key: "batt_full_v", label: "Battery Full", format: volts),
+        KnownSetting(key: "batt_charged_v", label: "Battery Charged", format: volts),
+        // Gnimu-CAN
+        KnownSetting(key: "vehicle", label: "Vehicle Profile"),
+        KnownSetting(key: "emit_hz", label: "Frame Rate", format: { unit($0, "Hz") }),
+        KnownSetting(key: "can", label: "CAN Bit Rates", format: { unit($0, "kbit/s") }),
+        KnownSetting(key: "probe_kbps", label: "Gateway Probe Bit Rate", format: { unit($0, "kbit/s") }),
+        KnownSetting(key: "run_v", label: "Engine Running Threshold", format: volts),
+        KnownSetting(key: "supply_cal", label: "Supply Calibration"),
+        KnownSetting(key: "pids", label: "OBD PIDs"),
+        KnownSetting(key: "dids", label: "UDS DIDs"),
+    ]
+
+    /// The Configuration rows: known settings in table order with their labels
+    /// and units, then any others by name. A setting with an empty value (a
+    /// Gnimu-CAN's `dids` on the `obd2` profile) is left out.
+    static func configurationRows(_ settings: [GnimuDeviceInfo.Setting]) -> [Row] {
+        let reported = settings.filter { !$0.value.isEmpty }
+        let values = Dictionary(reported.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
+        let known = knownSettings.compactMap { setting in
+            values[setting.key].map { Row(label: setting.label, value: setting.format($0)) }
+        }
+        let knownKeys = Set(knownSettings.map(\.key))
+        let others = reported.filter { !knownKeys.contains($0.key) }
+            .map { Row(label: humanized($0.key), value: $0.value) }
+        return known + others
+    }
+
+    /// "automotive" reads "Automotive".
+    private static func capitalized(_ value: String) -> String {
+        value.prefix(1).uppercased() + value.dropFirst()
+    }
+
+    /// A value with its unit after a space: "20 Hz".
+    private static func unit(_ value: String, _ unit: String) -> String {
+        "\(value) \(unit)"
+    }
+
+    /// A voltage to two places, as the firmware's docs give it: "3.30V".
+    private static func volts(_ value: String) -> String {
+        guard let v = Double(value) else { return value }
+        return String(format: "%.2fV", v)
     }
 
     /// A setting name as a label: "frame_rate" reads "Frame rate".

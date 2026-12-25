@@ -33,12 +33,13 @@ struct DiscoveredDevice: Identifiable {
     var isStale: Bool = false
 
     /// What the scan says the device speaks. A label from the name alone is only
-    /// a first guess (`isProtocolConfirmed` false): an advertisement that carries
-    /// a service replaces it, and once confirmed it never changes, since a later
-    /// advertisement may omit the service the earlier one carried. Connecting
-    /// settles it for good, from the services the device actually exposes.
-    var deviceProtocol: DeviceProtocol
-    var isProtocolConfirmed: Bool
+    /// a first guess, which the picker doesn't show: an advertisement that
+    /// carries a service replaces it, and once confirmed it doesn't change while
+    /// the device stays listed, since a later advertisement may omit the service
+    /// the earlier one carried. Connecting settles it, from the services the
+    /// device actually exposes.
+    var identification: DeviceProtocol.Identification
+    var deviceProtocol: DeviceProtocol { identification.deviceProtocol }
 
     /// The name from the latest advertisement. `peripheral.name` is the OS's
     /// cached copy, which keeps a device's old name until the next connection.
@@ -66,9 +67,11 @@ class BLEManager: NSObject, ObservableObject {
     private(set) var deviceProtocol = DeviceProtocol.raceBox
 
     /// How long without an advertisement before a device is dimmed, then removed.
-    /// Kept above a couple of advertising intervals so a missed beacon doesn't flicker rows.
-    private let staleAfter: TimeInterval = 1.5
-    private let removeAfter: TimeInterval = 3
+    /// Far above the advertising interval (a Gnimu slows to about 150 ms after
+    /// 30 s) because the scan doesn't hear every advertisement: the radio is
+    /// shared, and a weak signal loses many.
+    private let staleAfter: TimeInterval = 3
+    private let removeAfter: TimeInterval = 5
     /// How often the prune timer re-evaluates freshness.
     private let pruneInterval: TimeInterval = 0.5
     /// How long to wait for a connection before giving up on a (possibly gone) device.
@@ -483,18 +486,14 @@ extension BLEManager: CBCentralManagerDelegate {
             // A guess from the name gives way to an advertisement that carries
             // a service; a confirmed label is never revisited.
             if let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] {
-                let label = DeviceProtocol.Identification(
-                    deviceProtocol: discoveredDevices[i].deviceProtocol,
-                    isConfirmed: discoveredDevices[i].isProtocolConfirmed)
-                    .refined(byAdvertisedServices: services)
+                let label = discoveredDevices[i].identification.refined(byAdvertisedServices: services)
                 #if DEBUG
                 if label.deviceProtocol != discoveredDevices[i].deviceProtocol {
                     logLabel("relabelled", peripheral, name: advertisedName ?? peripheral.name,
                              services: services, label: label)
                 }
                 #endif
-                discoveredDevices[i].deviceProtocol = label.deviceProtocol
-                discoveredDevices[i].isProtocolConfirmed = label.isConfirmed
+                discoveredDevices[i].identification = label
             }
             // Last, because sorting moves every device: `i` is only this
             // device's index until the list is reordered. Done earlier, the
@@ -512,8 +511,7 @@ extension BLEManager: CBCentralManagerDelegate {
                      services: services, label: found)
             #endif
             discoveredDevices.append(DiscoveredDevice(peripheral: peripheral, rssi: rssi, lastSeen: Date(),
-                                                      deviceProtocol: found.deviceProtocol,
-                                                      isProtocolConfirmed: found.isConfirmed,
+                                                      identification: found,
                                                       advertisedName: advertisedName))
             sortDiscoveredDevices()
         }
