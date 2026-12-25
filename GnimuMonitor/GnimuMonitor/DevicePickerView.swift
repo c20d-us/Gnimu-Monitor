@@ -169,8 +169,12 @@ struct DevicePickerView: View {
                             .fontWeight(.semibold)
                         Spacer()
                         // Right-aligned beside the signal bars, so the chips
-                        // line up whatever the length of the name.
-                        ProtocolChip(deviceProtocol: device.deviceProtocol)
+                        // line up whatever the length of the name. Left out
+                        // while the protocol is only a guess from the name: a
+                        // Gnimu has the same name whichever it was built for.
+                        if device.identification.isConfirmed {
+                            ProtocolChip(deviceProtocol: device.deviceProtocol)
+                        }
                         SignalBars(rssi: device.rssi)
                     }
                     .foregroundStyle(device.isStale ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))

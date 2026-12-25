@@ -27,7 +27,7 @@ Other devices that stream the RaceBox data protocol may work too, but I've only 
 
 ## What it does
 
-Gnimu Monitor opens on a device picker. It lists nearby devices that speak supported protocols, each labelled **RaceBox** or **Gnimu** and with a signal-strength indicator. Pick one and connect. A **Devices / Captures** switch at the top of the picker also gives access to the saved captures and their analysis reports (see [Capture and analysis](#capture-and-analysis)).
+Gnimu Monitor opens on a device picker. It lists nearby devices that speak supported protocols, each labelled **RaceBox** or **Gnimu** and with a signal-strength indicator. A device that doesn't advertise its protocol's service has no label but still connects normally.Pick one and connect. A **Devices / Captures** switch at the top of the picker also gives access to the saved captures and their analysis reports (see [Capture and analysis](#capture-and-analysis)).
 
 Once connected, the screen shows what the device provides. A device with GNSS gets the map and the position panels. A device that reads a vehicle and has no position, such as Gnimu-CAN, gets the vehicle panel in the map's place. The screen is also laid out for the space it has, and re-arranges as a window is resized or an iPad is rotated. Which panel you're on, and the map's zoom and style, carry across the change.
 
@@ -68,7 +68,7 @@ At the top is the [console](#diagnostics-console), when the device has one. [Pai
 - **Device:** product, manufacturer, model, serial number and hardware. In RaceBox mode the protocol is shown, and the hardware revision is left out, since RaceBox mode reports RaceBox's own revisions for RaceBox apps.
 - **Firmware:** version, build revision, build time and target board. In RaceBox mode the version is left out for the same reason; the console's **Version** report gives it.
 - **Output** (Gnimu protocol): the frame rate and which kinds of data the device provides, with any extra channels it defines. A RaceBox-mode device has no Schema, so this is left out.
-- **Configuration:** the device's settings, as it lists them.
+- **Configuration:** the device's settings, with readable names and units for the ones the Monitor knows (GNSS, IMU, BLE and battery on a Gnimu; vehicle profile, bit rates and thresholds on a Gnimu-CAN). Any setting newer firmware adds is listed after them, under its own name.
 
 ## Diagnostics console
 
